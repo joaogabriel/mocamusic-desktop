@@ -9,6 +9,8 @@ import GetVideoInfo from '@/app/usecase/GetVideoInfo';
 import DownloadAudio from '@/app/usecase/DownloadAudio';
 import VideoInfoResponse from '@/app/domain/model/VideoInfoResponse';
 import DownloadAudioResponse from '@/app/domain/model/DownloadAudioResponse';
+import FileAlreadyExistsError from '@/app/domain/model/FileAlreadyExistsError';
+import { captureError } from '@/components/internal/observability-provider';
 
 // ── Tauri mocks ──────────────────────────────────────────────────────────────
 jest.mock('@tauri-apps/api/core', () => ({
@@ -33,6 +35,12 @@ jest.mock('@tauri-apps/plugin-deep-link', () => ({
 
 jest.mock('@tauri-apps/plugin-clipboard-manager', () => ({
     writeText: jest.fn().mockResolvedValue(undefined),
+}));
+
+jest.mock('@/components/internal/observability-provider', () => ({
+    captureError: jest.fn(),
+    logInfo: jest.fn(),
+    countMetric: jest.fn(),
 }));
 
 // ── Use case mocks ───────────────────────────────────────────────────────────
@@ -149,7 +157,7 @@ describe('Page – video analysis flow', () => {
             new VideoInfoResponse('Never Gonna Give You Up', 'Rick Astley')
         );
         MockedDownloadAudio.prototype.execute = jest.fn().mockResolvedValue(
-            new DownloadAudioResponse(VALID_URL)
+            new DownloadAudioResponse(VALID_URL, '/Users/test/Downloads/song.mp3')
         );
     });
 
@@ -361,7 +369,7 @@ describe('Page – deep link orchestration', () => {
             new VideoInfoResponse('Never Gonna Give You Up', 'Rick Astley')
         );
         MockedDownloadAudio.prototype.execute = jest.fn().mockResolvedValue(
-            new DownloadAudioResponse(VALID_URL)
+            new DownloadAudioResponse(VALID_URL, '/Users/test/Downloads/song.mp3')
         );
 
         renderPage();
@@ -466,5 +474,56 @@ describe('Page – deep link orchestration', () => {
         expect(MockedGetVideoInfo.prototype.execute).not.toHaveBeenCalled();
         expect(MockedDownloadAudio.prototype.execute).not.toHaveBeenCalled();
         expect(screen.getByRole('button', { name: 'Analisar vídeo' })).toBeEnabled();
+    });
+});
+
+describe('Page – existing file', () => {
+    const VALID_URL = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    const EXISTS_MESSAGE = 'Já existe um arquivo "Track.mp3" na pasta de destino.';
+    const { toast } = jest.requireMock('sonner') as { toast: { success: jest.Mock; error: jest.Mock } };
+    const execute = jest.fn();
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+        jest.spyOn(console, 'error').mockImplementation(() => undefined);
+        jest.spyOn(console, 'log').mockImplementation(() => undefined);
+        execute
+            .mockReset()
+            .mockRejectedValueOnce(new FileAlreadyExistsError(EXISTS_MESSAGE))
+            .mockResolvedValue(new DownloadAudioResponse(VALID_URL, '/Users/test/Downloads/Track Two.mp3'));
+        MockedGetVideoInfo.prototype.execute = jest.fn().mockResolvedValue(new VideoInfoResponse('Track 1', 'Artist'));
+        MockedDownloadAudio.prototype.execute = execute;
+    });
+
+    afterEach(() => {
+        jest.restoreAllMocks();
+    });
+
+    async function analyzeAndDownload() {
+        renderPage();
+        fireEvent.change(screen.getByPlaceholderText('https://youtube.com/watch?v=...'), {
+            target: { value: VALID_URL },
+        });
+        fireEvent.click(screen.getByText('Analisar vídeo'));
+        fireEvent.click(await screen.findByRole('button', { name: 'Baixar música' }));
+        await waitFor(() => expect(toast.error).toHaveBeenCalled());
+    }
+
+    it('shows the backend message without reporting it to Sentry', async () => {
+        await analyzeAndDownload();
+
+        expect(toast.error).toHaveBeenCalledWith(EXISTS_MESSAGE);
+        expect(captureError).not.toHaveBeenCalled();
+        expect(toast.success).not.toHaveBeenCalled();
+    });
+
+    it('downloads with the edited name on the next attempt', async () => {
+        await analyzeAndDownload();
+
+        fireEvent.change(screen.getByPlaceholderText('Nome da música'), { target: { value: 'Track Two.mp3' } });
+        fireEvent.click(await screen.findByRole('button', { name: 'Baixar música' }));
+
+        await waitFor(() => expect(toast.success).toHaveBeenCalled());
+        expect(execute).toHaveBeenLastCalledWith(expect.objectContaining({ fileName: 'Track Two.mp3' }));
     });
 });

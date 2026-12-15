@@ -7,7 +7,7 @@ use rusty_ytdl::{Video, VideoOptions, VideoQuality, VideoSearchOptions};
 use serde::Serialize;
 use std::fmt;
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Mutex;
 use tauri::{Emitter, Manager};
@@ -51,6 +51,19 @@ impl fmt::Display for DownloadError {
 }
 
 impl std::error::Error for DownloadError {}
+
+const MP3_EXTENSION: &str = ".mp3";
+const STAGING_DIR_PREFIX: &str = ".mocamusic-";
+const STAGING_FILE_STEM: &str = "download";
+const FILE_ALREADY_EXISTS_CODE: &str = "FILE_ALREADY_EXISTS:";
+const INVALID_CHAR_REPLACEMENT: char = '#';
+const WINDOWS_RESERVED_CHARS: &[char] = &['<', '>', ':', '"', '\\', '|', '?', '*'];
+
+#[derive(Debug)]
+enum DestinationError {
+    AlreadyExists,
+    Io(std::io::Error),
+}
 
 const DEEP_LINK_SCHEME_PREFIX: &str = "mocamusic://";
 const DEEP_LINK_ACTION: &str = "download";
@@ -168,6 +181,90 @@ fn build_output_file(output_path: &str, file_name: &str) -> PathBuf {
     PathBuf::from(output_path).join(file_name)
 }
 
+// yt-dlp used to sanitize the name itself; now that Rust names the final file, it has to.
+fn normalize_file_name(file_name: &str, is_windows: bool) -> String {
+    let mut name: String = file_name
+        .chars()
+        .map(|c| {
+            let is_reserved = is_windows && (c.is_control() || WINDOWS_RESERVED_CHARS.contains(&c));
+            if c == '/' || is_reserved {
+                INVALID_CHAR_REPLACEMENT
+            } else {
+                c
+            }
+        })
+        .collect();
+    if !name.to_lowercase().ends_with(MP3_EXTENSION) {
+        name.push_str(MP3_EXTENSION);
+    }
+    name
+}
+
+fn build_file_exists_message(output_file: &Path) -> String {
+    let file_name = output_file.file_name().unwrap_or_default().to_string_lossy();
+    format!(
+        "{}Já existe um arquivo \"{}\" na pasta de destino. Escolha outro nome para a música.",
+        FILE_ALREADY_EXISTS_CODE, file_name
+    )
+}
+
+// The staging directory lives inside the output directory so the final move stays on one volume.
+// It is removed on drop, together with any partial file left by a failed download.
+fn create_staging_dir(output_file: &Path) -> Result<tempfile::TempDir, DestinationError> {
+    if output_file.try_exists().map_err(DestinationError::Io)? {
+        return Err(DestinationError::AlreadyExists);
+    }
+    let output_dir = output_file.parent().unwrap_or_else(|| Path::new("."));
+    tempfile::Builder::new()
+        .prefix(STAGING_DIR_PREFIX)
+        .tempdir_in(output_dir)
+        .map_err(DestinationError::Io)
+}
+
+fn publish_download(staging_dir: &Path, output_file: &Path) -> Result<(), DestinationError> {
+    let staged_file = staging_dir.join(format!("{}{}", STAGING_FILE_STEM, MP3_EXTENSION));
+    tempfile::TempPath::try_from_path(staged_file)
+        .map_err(DestinationError::Io)?
+        .persist_noclobber(output_file)
+        .map_err(|e| match e.error.kind() {
+            std::io::ErrorKind::AlreadyExists => DestinationError::AlreadyExists,
+            _ => DestinationError::Io(e.error),
+        })
+}
+
+// `-o` must stay relative: yt-dlp ignores `--paths` when the output template is absolute.
+fn build_yt_dlp_args(staging_dir: &str, ffmpeg_dir: &str, youtube_url: &str) -> Vec<String> {
+    [
+        "-x",
+        "--audio-format", "mp3",
+        "--audio-quality", "0",
+        "--ffmpeg-location", ffmpeg_dir,
+        "--paths", staging_dir,
+        "-o", &format!("{}.%(ext)s", STAGING_FILE_STEM),
+        youtube_url,
+    ]
+    .iter()
+    .map(|arg| arg.to_string())
+    .collect()
+}
+
+// An existing file is a user mistake: it is logged but not reported to Sentry.
+fn report_destination_error(app: &tauri::AppHandle, error: DestinationError, output_file: &Path) -> DownloadError {
+    match error {
+        DestinationError::AlreadyExists => {
+            let err = DownloadError(build_file_exists_message(output_file));
+            append_to_log(app, &err.to_string());
+            err
+        }
+        DestinationError::Io(e) => {
+            let err = DownloadError(format!("Falha ao salvar o arquivo na pasta de destino: {}", e));
+            append_to_log(app, &err.to_string());
+            observability::capture_error(&err);
+            err
+        }
+    }
+}
+
 fn resolve_deno_path(sidecar_dir: &str) -> String {
     format!("{}/deno{}", sidecar_dir, std::env::consts::EXE_SUFFIX)
 }
@@ -242,10 +339,14 @@ async fn download_audio_as_mp3(
         err
     })?;
 
+    let file_name = normalize_file_name(&file_name, cfg!(windows));
     let output_file = build_output_file(&output_path, &file_name);
     let youtube_url = build_youtube_url(&video_id);
 
-    let output_path_str = output_file.to_str().ok_or_else(|| {
+    let staging_dir = create_staging_dir(&output_file)
+        .map_err(|e| report_destination_error(&app, e, &output_file))?;
+
+    let staging_path_str = staging_dir.path().to_str().ok_or_else(|| {
         let err = DownloadError("Invalid output path encoding".to_string());
         append_to_log(&app, &err.to_string());
         observability::capture_error(&err);
@@ -267,18 +368,11 @@ async fn download_audio_as_mp3(
         video_id, output_path, file_name, ffmpeg_dir, deno_path, deno_found
     ));
 
-    let mut args = vec![
-        "-x".to_string(),
-        "--audio-format".to_string(), "mp3".to_string(),
-        "--audio-quality".to_string(), "0".to_string(),
-        "--ffmpeg-location".to_string(), ffmpeg_dir.clone(),
-        "-o".to_string(), output_path_str.clone(),
-    ];
+    let mut args = build_yt_dlp_args(&staging_path_str, &ffmpeg_dir, &youtube_url);
     if deno_found {
         args.push("--js-runtimes".to_string());
         args.push(format!("deno:{}", deno_path));
     }
-    args.push(youtube_url.clone());
 
     let output = app
         .shell()
@@ -303,8 +397,10 @@ async fn download_audio_as_mp3(
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
 
     if output.status.success() {
+        publish_download(staging_dir.path(), &output_file)
+            .map_err(|e| report_destination_error(&app, e, &output_file))?;
         append_to_log(&app, &format!("download succeeded. stdout: {}", stdout));
-        Ok(format!("Download complete: {}", output_file.display()))
+        Ok(output_file.to_string_lossy().into_owned())
     } else {
         append_to_log(&app, &format!("yt-dlp failed. stderr: {} | stdout: {}", stderr, stdout));
         let err = DownloadError(format!("yt-dlp failed: {}", stderr));
@@ -407,6 +503,125 @@ mod tests {
     fn output_file_handles_trailing_slash() {
         let result = build_output_file("/tmp/music/", "track.mp3");
         assert_eq!(result, PathBuf::from("/tmp/music/track.mp3"));
+    }
+
+    // --- normalize_file_name ---
+
+    #[test]
+    fn normalize_file_name_keeps_mp3_name() {
+        assert_eq!(normalize_file_name("Track.MP3", true), "Track.MP3");
+    }
+
+    #[test]
+    fn normalize_file_name_appends_missing_extension() {
+        assert_eq!(normalize_file_name("Track 2", false), "Track 2.mp3");
+    }
+
+    #[test]
+    fn normalize_file_name_replaces_windows_reserved_chars() {
+        let name = normalize_file_name("a<b>c:d\"e/f\\g|h?i*j.mp3", true);
+        assert_eq!(name, "a#b#c#d#e#f#g#h#i#j.mp3");
+    }
+
+    #[test]
+    fn normalize_file_name_only_replaces_separator_outside_windows() {
+        assert_eq!(normalize_file_name("AC/DC: Why?.mp3", false), "AC#DC: Why?.mp3");
+    }
+
+    // --- create_staging_dir / publish_download ---
+
+    fn write_staged_file(staging_dir: &Path, content: &str) {
+        fs::write(staging_dir.join("download.mp3"), content).unwrap();
+    }
+
+    #[test]
+    fn create_staging_dir_rejects_existing_file_without_touching_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let output_file = tmp.path().join("Track.mp3");
+        fs::write(&output_file, "old").unwrap();
+
+        let result = create_staging_dir(&output_file);
+
+        assert!(matches!(result, Err(DestinationError::AlreadyExists)));
+        assert_eq!(fs::read_to_string(&output_file).unwrap(), "old");
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn publish_download_moves_staged_file_to_final_name() {
+        let tmp = tempfile::tempdir().unwrap();
+        let output_file = tmp.path().join("Track.mp3");
+        let staging_dir = create_staging_dir(&output_file).unwrap();
+        assert_eq!(staging_dir.path().parent(), Some(tmp.path()));
+        write_staged_file(staging_dir.path(), "new");
+
+        publish_download(staging_dir.path(), &output_file).unwrap();
+        drop(staging_dir);
+
+        assert_eq!(fs::read_to_string(&output_file).unwrap(), "new");
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 1);
+    }
+
+    #[test]
+    fn publish_download_never_overwrites_a_file_created_meanwhile() {
+        let tmp = tempfile::tempdir().unwrap();
+        let output_file = tmp.path().join("Track.mp3");
+        let staging_dir = create_staging_dir(&output_file).unwrap();
+        write_staged_file(staging_dir.path(), "new");
+        fs::write(&output_file, "old").unwrap();
+
+        let result = publish_download(staging_dir.path(), &output_file);
+
+        assert!(matches!(result, Err(DestinationError::AlreadyExists)));
+        assert_eq!(fs::read_to_string(&output_file).unwrap(), "old");
+    }
+
+    #[test]
+    fn partial_file_of_failed_download_does_not_block_retry() {
+        let tmp = tempfile::tempdir().unwrap();
+        let output_file = tmp.path().join("Track.mp3");
+        let staging_dir = create_staging_dir(&output_file).unwrap();
+        write_staged_file(staging_dir.path(), "partial");
+
+        drop(staging_dir);
+
+        assert!(!output_file.exists());
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
+        assert!(create_staging_dir(&output_file).is_ok());
+    }
+
+    #[test]
+    fn publish_download_fails_when_yt_dlp_produced_nothing() {
+        let tmp = tempfile::tempdir().unwrap();
+        let output_file = tmp.path().join("Track.mp3");
+        let staging_dir = create_staging_dir(&output_file).unwrap();
+
+        let result = publish_download(staging_dir.path(), &output_file);
+
+        assert!(matches!(result, Err(DestinationError::Io(_))));
+        assert!(!output_file.exists());
+    }
+
+    // --- build_yt_dlp_args ---
+
+    #[test]
+    fn yt_dlp_args_write_to_staging_dir_with_relative_template() {
+        let args = build_yt_dlp_args("/music/.mocamusic-1", "/bin", "https://youtu.be/x");
+
+        assert!(args.windows(2).any(|w| w == ["--paths", "/music/.mocamusic-1"]));
+        assert!(args.windows(2).any(|w| w == ["-o", "download.%(ext)s"]));
+        assert!(!args.iter().any(|a| a == "--force-overwrites"));
+        assert_eq!(args.last().unwrap(), "https://youtu.be/x");
+    }
+
+    // --- build_file_exists_message ---
+
+    #[test]
+    fn file_exists_message_has_code_and_file_name() {
+        let message = build_file_exists_message(Path::new("/music/Track.mp3"));
+
+        assert!(message.starts_with("FILE_ALREADY_EXISTS:"));
+        assert!(message.contains("\"Track.mp3\""));
     }
 
     // --- resolve_deno_path ---
