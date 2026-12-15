@@ -3,7 +3,7 @@ name: Build Test (Windows)
 on:
   push:
     branches:
-      - feature/bookmarklet-deeplink
+      - worktree-chore-update-deps
 
 jobs:
   build-windows:
@@ -16,7 +16,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Setup Node
         uses: actions/setup-node@v4
