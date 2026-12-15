@@ -3,7 +3,7 @@ name: Build Test (Windows)
 on:
   push:
     branches:
-      - feature/bookmarklet-deeplink
+      - worktree-chore-update-deps
 
 jobs:
   build-windows:
