@@ -63,7 +63,7 @@ Jest + ts-jest + jsdom (see `jest.config.js`); `@/` resolves to `src/`. Mirrors 
 ### CI/CD and releases
 - `pnpm run release <patch|minor|major>` (`scripts/bump-version.js`) bumps `package.json`, `src-tauri/Cargo.toml`, and `src-tauri/tauri.conf.json` together, regenerates `RELEASE_NOTES.md` from commits since the last tag (via `scripts/generate-changelog.js`, categorized by Conventional Commits type), then commits and tags locally — it does not push.
 - `develop` is the integration branch; `main` is release. Pushing to `main` triggers `.github/workflows/main.yml`, which downloads fresh Windows `yt-dlp`/`ffmpeg` sidecars, builds via `tauri-apps/tauri-action`, and publishes a GitHub Release using `RELEASE_NOTES.md` as the body and the tag's version.
-- `.github/workflows/build-test.yml` is a throwaway Windows build-test workflow scoped to the `windows-log-test` branch.
+- `.github/workflows/build-test.yml` builds the Windows installer on every pull request to `develop` (and on manual dispatch), without publishing a release.
 
 ## Project workflow conventions (`.claude/`)
 
