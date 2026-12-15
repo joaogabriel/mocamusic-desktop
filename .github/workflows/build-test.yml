@@ -1,9 +1,10 @@
 name: Build Test (Windows)
 
 on:
-  push:
+  pull_request:
     branches:
-      - worktree-chore-update-deps
+      - develop
+  workflow_dispatch:
 
 jobs:
   build-windows:
