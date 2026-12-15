@@ -92,6 +92,58 @@ describe('useDeepLink', () => {
         expect(onDownloadRequested).toHaveBeenCalledTimes(1);
     });
 
+    describe('dedupe window', () => {
+        const REPEATED_URL = 'https://youtu.be/retry';
+        const DEEP_LINK = `mocamusic://download?url=${encodeURIComponent(REPEATED_URL)}`;
+
+        beforeEach(() => {
+            jest.useFakeTimers({ now: new Date('2026-01-01T12:00:00Z') });
+        });
+
+        afterEach(() => {
+            jest.useRealTimers();
+        });
+
+        const renderListening = async () => {
+            const onDownloadRequested = jest.fn();
+            renderHook(() => useDeepLink({ onDownloadRequested }));
+            await waitFor(() => expect(mockOnOpenUrl).toHaveBeenCalled());
+            return onDownloadRequested;
+        };
+
+        it('processes the same link again once the window has passed', async () => {
+            const onDownloadRequested = await renderListening();
+            emitEvent({ event: 'deep-link://download', id: 1, payload: REPEATED_URL });
+
+            jest.advanceTimersByTime(2000);
+            emitEvent({ event: 'deep-link://download', id: 2, payload: REPEATED_URL });
+
+            expect(onDownloadRequested).toHaveBeenCalledTimes(2);
+        });
+
+        it('collapses the second channel delivery arriving inside the window', async () => {
+            const onDownloadRequested = await renderListening();
+            emitEvent({ event: 'deep-link://download', id: 1, payload: REPEATED_URL });
+
+            jest.advanceTimersByTime(1999);
+            emitOpenUrl([DEEP_LINK]);
+
+            expect(onDownloadRequested).toHaveBeenCalledTimes(1);
+        });
+
+        it('collapses both channels again on a later retry of the same link', async () => {
+            const onDownloadRequested = await renderListening();
+            emitEvent({ event: 'deep-link://download', id: 1, payload: REPEATED_URL });
+            emitOpenUrl([DEEP_LINK]);
+
+            jest.advanceTimersByTime(60_000);
+            emitOpenUrl([DEEP_LINK]);
+            emitEvent({ event: 'deep-link://download', id: 2, payload: REPEATED_URL });
+
+            expect(onDownloadRequested).toHaveBeenCalledTimes(2);
+        });
+    });
+
     it('forwards a payload parsed from the plugin onOpenUrl channel', async () => {
         const onDownloadRequested = jest.fn();
 

@@ -9,18 +9,27 @@ import { logInfo } from '@/components/internal/observability-provider';
 
 const TAKE_PENDING_DEEP_LINK_COMMAND = 'take_pending_deep_link';
 const DEEP_LINK_DOWNLOAD_EVENT = 'deep-link://download';
+// One OS delivery reaches the app through two channels almost at once; a later repeat is a new request.
+const DUPLICATE_DELIVERY_WINDOW_MS = 2000;
+
+interface ProcessedDeepLink {
+    url: string;
+    processedAt: number;
+}
 
 export interface UseDeepLinkParams {
     onDownloadRequested: (url: string) => void;
 }
 
 export function useDeepLink({ onDownloadRequested }: UseDeepLinkParams): void {
-    const lastProcessedUrlRef = useRef<string | null>(null);
+    const lastProcessedRef = useRef<ProcessedDeepLink | null>(null);
 
     useEffect(() => {
         const processUrl = (url: string) => {
-            if (lastProcessedUrlRef.current === url) return;
-            lastProcessedUrlRef.current = url;
+            const processedAt = Date.now();
+            const last = lastProcessedRef.current;
+            if (last?.url === url && processedAt - last.processedAt < DUPLICATE_DELIVERY_WINDOW_MS) return;
+            lastProcessedRef.current = { url, processedAt };
             logInfo('deep_link_received', { url });
             onDownloadRequested(url);
         };
