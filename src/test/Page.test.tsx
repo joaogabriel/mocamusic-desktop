@@ -288,7 +288,7 @@ describe('Page – error handling', () => {
 
     it('shows validation error when music name is too short', async () => {
         MockedGetVideoInfo.prototype.execute = jest.fn().mockResolvedValue(
-            new VideoInfoResponse('', 'Artist')
+            new VideoInfoResponse('Some Title', 'Artist')
         );
 
         renderPage();
@@ -299,6 +299,7 @@ describe('Page – error handling', () => {
         fireEvent.click(screen.getByText('Analisar vídeo'));
 
         await waitFor(() => expect(screen.getByPlaceholderText('Nome da música')).toBeInTheDocument());
+        fireEvent.change(screen.getByPlaceholderText('Nome da música'), { target: { value: 'ab' } });
 
         fireEvent.click(screen.getByRole('button', { name: 'Baixar música' }));
 
