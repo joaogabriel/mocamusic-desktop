@@ -50,6 +50,19 @@ pnpm dev
 
 ---
 
+## 📦 Sidecars (yt-dlp, ffmpeg, deno)
+
+Os binários ficam em `src-tauri/binaries/` (não versionados) e são necessários para compilar e rodar o app.
+
+```bash
+# macOS (desenvolvimento local): baixa yt-dlp e deno com SHA-256 verificado e copia o ffmpeg do PATH
+# (instale com `brew install ffmpeg`). Sobrescreve os arquivos existentes em src-tauri/binaries/.
+./scripts/download-macos-sidecars.sh
+```
+
+No Windows, o CI usa `scripts/download-windows-sidecars.ps1` (versões fixas de yt-dlp e deno, com SHA-256 publicado pelo upstream).
+Para atualizar uma versão, troque a versão e o hash no topo do script correspondente.
+
 ## 🏗️ Build
 
 ```bash

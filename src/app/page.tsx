@@ -165,6 +165,8 @@ export default function Page() {
         } finally {
             setVideoInfoLoading(false);
         }
+    // performDownload is intentionally omitted: it is recreated on every render and would re-subscribe the deep link listeners.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [reset, setValue]);
 
     useDeepLink({ onDownloadRequested: runAutoDownload });

@@ -6,7 +6,54 @@ on:
       - main
 
 jobs:
+  verify:
+    runs-on: windows-latest
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install
+
+      - name: Lint
+        run: pnpm lint
+
+      - name: Type check
+        run: npx tsc --noEmit
+
+      - name: Frontend tests
+        run: pnpm test
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      # The Tauri build script requires the sidecar files to exist; tests do not execute them.
+      - name: Create sidecar placeholders
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
+          foreach ($name in 'yt-dlp', 'ffmpeg', 'deno') {
+            New-Item -ItemType File -Force -Path "src-tauri/binaries/$name-x86_64-pc-windows-msvc.exe" | Out-Null
+          }
+
+      - name: Rust tests
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
   build-windows-release:
+    needs: verify
+
     permissions:
       contents: write
 
@@ -48,29 +95,7 @@ jobs:
       # Download yt-dlp and ffmpeg sidecars
       - name: Download sidecar binaries
         shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
-
-          curl.exe -L --retry 3 -o "src-tauri/binaries/yt-dlp-x86_64-pc-windows-msvc.exe" `
-            "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe"
-
-          $ffmpegZip = "ffmpeg-master-latest-win64-gpl.zip"
-          curl.exe -L --retry 3 -o $ffmpegZip `
-            "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/$ffmpegZip"
-          Expand-Archive -Path $ffmpegZip -DestinationPath "ffmpeg-extract" -Force
-          $ffmpegExe = Get-ChildItem -Path "ffmpeg-extract" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
-          Copy-Item -Path $ffmpegExe.FullName -Destination "src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe"
-          Remove-Item -Path $ffmpegZip -Force
-          Remove-Item -Path "ffmpeg-extract" -Recurse -Force
-
-          $denoZip = "deno-x86_64-pc-windows-msvc.zip"
-          curl.exe -L --retry 3 -o $denoZip `
-            "https://github.com/denoland/deno/releases/latest/download/$denoZip"
-          Expand-Archive -Path $denoZip -DestinationPath "deno-extract" -Force
-          $denoExe = Get-ChildItem -Path "deno-extract" -Recurse -Filter "deno.exe" | Select-Object -First 1
-          Copy-Item -Path $denoExe.FullName -Destination "src-tauri/binaries/deno-x86_64-pc-windows-msvc.exe"
-          Remove-Item -Path $denoZip -Force
-          Remove-Item -Path "deno-extract" -Recurse -Force
+        run: ./scripts/download-windows-sidecars.ps1
 
       # Build + Release
       - name: Build Tauri App
