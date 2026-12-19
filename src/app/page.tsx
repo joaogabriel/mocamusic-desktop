@@ -105,7 +105,8 @@ export default function Page() {
             console.log('response', response)
             countMetric('download_completed');
             openToast(response.filePath, musicName);
-            resetFormState();
+            const isFormStillOnDownloadedUrl = form.getValues('url') === videoUrl;
+            if (isFormStillOnDownloadedUrl) resetFormState();
         } catch (error) {
             console.error('Falha ao baixar o áudio:', error);
             if (error instanceof FileAlreadyExistsError) {
@@ -137,6 +138,7 @@ export default function Page() {
             return;
         }
 
+        downloadingRef.current = true;
         reset();
         setValue('url', url);
         setDownloadAvailable(false);
@@ -144,6 +146,7 @@ export default function Page() {
         setVideoInfoLoading(true);
 
         if (!youtubeRegex.test(url)) {
+            downloadingRef.current = false;
             setVideoInfoLoading(false);
             toast.error(DEEP_LINK_INVALID_URL_MESSAGE);
             return;
@@ -163,6 +166,7 @@ export default function Page() {
             if (error instanceof Error) captureError(error);
             toast.error(error instanceof Error ? error.message : UNKNOWN_VIDEO_INFO_ERROR_MESSAGE);
         } finally {
+            downloadingRef.current = false;
             setVideoInfoLoading(false);
         }
     // performDownload is intentionally omitted: it is recreated on every render and would re-subscribe the deep link listeners.
