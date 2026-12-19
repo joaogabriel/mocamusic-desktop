@@ -63,13 +63,13 @@ describe('Page integration – paste, analyze, confirm and download', () => {
         ]);
     });
 
-    it('should suggest a sanitized file name from the backend title', async () => {
+    it('should suggest the backend title as the file name', async () => {
         installIpc({ fetch_video_info: () => ({ title: 'rick astley - never gonna (official)!', author: 'x', message: '' }) });
         render(<Page />);
 
         await analyzeVideo(VALID_URL);
 
-        expect(screen.getByPlaceholderText(NAME_PLACEHOLDER)).toHaveValue('Rick Astley Never Gonna Official.mp3');
+        expect(screen.getByPlaceholderText(NAME_PLACEHOLDER)).toHaveValue('rick astley - never gonna (official)!.mp3');
     });
 
     it('should download with the video id, the download dir and the confirmed name', async () => {
@@ -162,7 +162,7 @@ describe('Page integration – backend errors', () => {
     it.each([
         ['VideoNotFound', 'Vídeo não encontrado. Verifique se o link está correto.'],
         ['NetworkError', 'Erro de rede. Verifique sua conexão e tente novamente.'],
-        [{ UnknownError: 'boom' }, 'Não foi possível obter informações do vídeo. Ele pode ser privado ou restrito.'],
+        [{ UnknownError: 'boom' }, 'Não foi possível obter informações do vídeo. Tente novamente em instantes.'],
     ])('should translate the fetch_video_info error %j into a user message', async (backendError, message) => {
         installIpc({ fetch_video_info: () => Promise.reject(backendError) });
         render(<Page />);

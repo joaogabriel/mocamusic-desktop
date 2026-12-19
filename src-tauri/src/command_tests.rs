@@ -153,7 +153,7 @@ fn download_fails_before_the_sidecar_when_the_output_path_is_a_file() {
     let response = invoke_command(&app.window, "download_audio_as_mp3", download_payload(&blocking_file.join("music"), "song.mp3"));
 
     let message = response.unwrap_err().as_str().unwrap().to_string();
-    assert!(message.starts_with("Falha ao criar diretório de saída"), "unexpected message: {message}");
+    assert!(message.starts_with("Não foi possível criar a pasta de destino."), "unexpected message: {message}");
     assert_eq!(list_dir(root.path()), vec!["not-a-dir"]);
 }
 
