@@ -17,7 +17,8 @@ import DownloadAudio from "@/app/usecase/DownloadAudio";
 import FileAlreadyExistsError from "@/app/domain/model/FileAlreadyExistsError";
 import {Form, FormControl, FormField, FormItem, FormLabel, FormMessage} from "@/components/ui/form";
 import { invoke } from '@tauri-apps/api/core';
-import { downloadVideoSchema, youtubeRegex, type DownloadVideoSchema } from "@/lib/schema";
+import { downloadVideoSchema, type DownloadVideoSchema } from "@/lib/schema";
+import { isYouTubeUrl } from "@/lib/youtube";
 import { sanitizeMusicName } from "@/lib/sanitize";
 import { useDeepLink } from "@/hooks/useDeepLink";
 import BookmarkletDialog from "@/components/internal/bookmarklet-dialog";
@@ -143,7 +144,7 @@ export default function Page() {
         setVideoUrl('');
         setVideoInfoLoading(true);
 
-        if (!youtubeRegex.test(url)) {
+        if (!isYouTubeUrl(url)) {
             setVideoInfoLoading(false);
             toast.error(DEEP_LINK_INVALID_URL_MESSAGE);
             return;

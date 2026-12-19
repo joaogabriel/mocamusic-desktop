@@ -59,7 +59,26 @@ describe('GetVideoInfo', () => {
 
         await expect(
             new GetVideoInfo().execute(new VideoInfoRequest('https://www.youtube.com/watch?v=abc'))
-        ).rejects.toThrow('Não foi possível obter informações do vídeo. Ele pode ser privado ou restrito.');
+        ).rejects.toThrow('Não foi possível obter informações do vídeo. Tente novamente em instantes.');
+    });
+
+    it('throws with private video message when backend returns VideoPrivate', async () => {
+        mockInvoke.mockRejectedValue('VideoPrivate');
+
+        await expect(
+            new GetVideoInfo().execute(new VideoInfoRequest('https://www.youtube.com/watch?v=abc'))
+        ).rejects.toThrow('Este vídeo é privado ou restrito e não pode ser baixado.');
+    });
+
+    it('sends the canonical watch url for music.youtube.com and shorts links', async () => {
+        mockInvoke.mockResolvedValue({ title: 'T', author: 'A' });
+
+        await new GetVideoInfo().execute(new VideoInfoRequest('https://music.youtube.com/watch?v=dQw4w9WgXcQ&list=RDAMVM'));
+        await new GetVideoInfo().execute(new VideoInfoRequest('https://www.youtube.com/shorts/dQw4w9WgXcQ'));
+
+        const expectedArgs = { videoUrl: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ' };
+        expect(mockInvoke).toHaveBeenNthCalledWith(1, 'fetch_video_info', expectedArgs);
+        expect(mockInvoke).toHaveBeenNthCalledWith(2, 'fetch_video_info', expectedArgs);
     });
 
     it('calls invoke exactly once', async () => {
