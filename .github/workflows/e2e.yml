@@ -96,6 +96,12 @@ jobs:
           Start-Sleep -Seconds 15
           if ($proc.HasExited) { Write-Host "App exited early with code $($proc.ExitCode)" } else { Write-Host "App is running after 15s"; Stop-Process -Id $proc.Id -Force }
           Get-Content smoke-err.txt, smoke-out.txt -ErrorAction SilentlyContinue
+          # The WebView2 browser process outlives the app and would keep the shared user data folder
+          # (and its debugging settings) locked for the WebDriver session.
+          Get-Process -Name "msedgewebview2", "Moca Music" -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+          Get-Process -Name "msedgewebview2", "Moca Music" -ErrorAction SilentlyContinue | Format-Table Id, ProcessName
+          msedgedriver --version
 
       - name: Run E2E suite
         run: pnpm test
