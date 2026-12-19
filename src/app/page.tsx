@@ -20,6 +20,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { downloadVideoSchema, youtubeRegex, type DownloadVideoSchema } from "@/lib/schema";
 import { sanitizeMusicName } from "@/lib/sanitize";
 import { useDeepLink } from "@/hooks/useDeepLink";
+import { useAppReady } from "@/hooks/useAppReady";
 import BookmarkletDialog from "@/components/internal/bookmarklet-dialog";
 
 import { captureError, logInfo, countMetric } from "@/components/internal/observability-provider";
@@ -168,6 +169,7 @@ export default function Page() {
     }, [reset, setValue]);
 
     useDeepLink({ onDownloadRequested: runAutoDownload });
+    useAppReady();
 
     function resetFormState() {
         reset();

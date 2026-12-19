@@ -66,6 +66,23 @@
         "height": 680,
         "fullscreen": false,
         "resizable": true,
+        "useHttpsScheme": true,
+        "label": "main",
+        "visible": false
+      },
+      {
+        "label": "splashscreen",
+        "title": "Moca Music",
+        "url": "splashscreen.html",
+        "width": 420,
+        "height": 300,
+        "center": true,
+        "decorations": false,
+        "resizable": false,
+        "maximizable": false,
+        "minimizable": false,
+        "skipTaskbar": true,
+        "backgroundColor": "#f9f9f9",
         "useHttpsScheme": true
       }
     ],

@@ -2,6 +2,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod observability;
+mod splash;
 
 use rusty_ytdl::{Video, VideoOptions, VideoQuality, VideoSearchOptions};
 use serde::Serialize;
@@ -13,6 +14,7 @@ use std::sync::Mutex;
 use tauri::{Emitter, Manager};
 use tauri_plugin_deep_link::DeepLinkExt;
 use tauri_plugin_shell::ShellExt;
+use splash::{SetupState, SetupTask, SPLASH_MAX_WAIT, SPLASH_WINDOW_LABEL};
 
 #[derive(Serialize)]
 struct VideoInfo {
@@ -118,6 +120,12 @@ const MAIN_WINDOW_LABEL: &str = "main";
 struct DeepLinkState(Mutex<Option<String>>);
 
 fn focus_main_window(app: &tauri::AppHandle) {
+    if !is_setup_revealed(app) {
+        if let Some(splash) = app.get_webview_window(SPLASH_WINDOW_LABEL) {
+            let _ = splash.set_focus();
+        }
+        return;
+    }
     let Some(window) = app.get_webview_window(MAIN_WINDOW_LABEL) else {
         return;
     };
@@ -139,6 +147,81 @@ fn parse_deep_link_or_log(app: &tauri::AppHandle, raw_url: &str) -> Option<Strin
         append_to_log(app, &format!("[debug] deep link parse failed: {}", raw_url));
     }
     payload
+}
+
+#[derive(Debug)]
+struct SetupError(String);
+
+impl fmt::Display for SetupError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.0)
+    }
+}
+
+impl std::error::Error for SetupError {}
+
+fn is_setup_revealed(app: &tauri::AppHandle) -> bool {
+    let Some(state) = app.try_state::<SetupState>() else {
+        return true;
+    };
+    state.flags.lock().unwrap().is_revealed()
+}
+
+fn reveal_main_window(app: &tauri::AppHandle) {
+    let Some(state) = app.try_state::<SetupState>() else {
+        return;
+    };
+    if !state.flags.lock().unwrap().claim_reveal() {
+        return;
+    }
+    if let Some(splash) = app.get_webview_window(SPLASH_WINDOW_LABEL) {
+        let _ = splash.close();
+    }
+    focus_main_window(app);
+}
+
+fn reveal_main_window_after(app: &tauri::AppHandle, delay: std::time::Duration) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(delay);
+        reveal_main_window(&app);
+    });
+}
+
+fn reveal_main_window_on_timeout(app: &tauri::AppHandle) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(SPLASH_MAX_WAIT);
+        if is_setup_revealed(&app) {
+            return;
+        }
+        let message = "setup timed out; showing main window anyway";
+        append_to_log(&app, message);
+        observability::capture_error(&SetupError(message.to_string()));
+        reveal_main_window(&app);
+    });
+}
+
+fn mark_setup_task_complete(app: &tauri::AppHandle, task: SetupTask) {
+    let Some(state) = app.try_state::<SetupState>() else {
+        return;
+    };
+    let ready = state.flags.lock().unwrap().complete(task);
+    if ready {
+        reveal_main_window_after(app, splash::remaining_min_display(state.started_at.elapsed()));
+    }
+}
+
+#[tauri::command]
+fn set_complete(app: tauri::AppHandle, task: String) -> Result<(), String> {
+    let Some(parsed) = SetupTask::parse(&task) else {
+        let message = format!("unknown setup task: {}", task);
+        append_to_log(&app, &message);
+        observability::capture_error(&SetupError(message.clone()));
+        return Err(message);
+    };
+    mark_setup_task_complete(&app, parsed);
+    Ok(())
 }
 
 #[tauri::command]
@@ -798,6 +881,7 @@ fn main() {
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(tauri_plugin_dialog::init())
         .manage(DeepLinkState(Mutex::new(None)))
+        .manage(SetupState::new())
         .setup(|app| {
             let app_handle = app.handle().clone();
             app.deep_link().on_open_url(move |event| {
@@ -823,6 +907,10 @@ fn main() {
                 }
             }
 
+            append_to_log(app.handle(), "app started");
+            mark_setup_task_complete(app.handle(), SetupTask::Backend);
+            reveal_main_window_on_timeout(app.handle());
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -831,7 +919,8 @@ fn main() {
             show_in_folder,
             trigger_test_error,
             get_log_path,
-            take_pending_deep_link
+            take_pending_deep_link,
+            set_complete
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
