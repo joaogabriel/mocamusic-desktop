@@ -5,6 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import DownloadAudio from '@/app/usecase/DownloadAudio';
 import DownloadAudioRequest from '@/app/domain/model/DownloadAudioRequest';
 import DownloadAudioResponse from '@/app/domain/model/DownloadAudioResponse';
+import FileAlreadyExistsError from '@/app/domain/model/FileAlreadyExistsError';
 
 jest.mock('@tauri-apps/api/core', () => ({
     invoke: jest.fn(),
@@ -59,6 +60,15 @@ describe('DownloadAudio', () => {
         expect(response.videoUrl).toBe(videoUrl);
     });
 
+    it('returns the final file path reported by the backend', async () => {
+        mockInvoke.mockResolvedValue('/Downloads/song.mp3');
+        const request = new DownloadAudioRequest('https://youtu.be/dQw4w9WgXcQ', '/Downloads', 'song');
+
+        const response = await new DownloadAudio().execute(request);
+
+        expect(response.filePath).toBe('/Downloads/song.mp3');
+    });
+
     it('calls invoke exactly once', async () => {
         const request = new DownloadAudioRequest(
             'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
@@ -84,6 +94,15 @@ describe('DownloadAudio', () => {
 
         afterEach(() => {
             jest.restoreAllMocks();
+        });
+
+        it('throws FileAlreadyExistsError without the backend code when the file exists', async () => {
+            mockInvoke.mockRejectedValue('FILE_ALREADY_EXISTS:Já existe um arquivo "song.mp3".');
+
+            const result = new DownloadAudio().execute(request);
+
+            await expect(result).rejects.toBeInstanceOf(FileAlreadyExistsError);
+            await expect(result).rejects.toHaveProperty('message', 'Já existe um arquivo "song.mp3".');
         });
 
         it('throws the raw backend message when the rejection is a string', async () => {

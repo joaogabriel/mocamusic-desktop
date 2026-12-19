@@ -14,6 +14,7 @@ import GetVideoInfo from "@/app/usecase/GetVideoInfo";
 import VideoInfoRequest from "@/app/domain/model/VideoInfoRequest";
 import DownloadAudioRequest from "@/app/domain/model/DownloadAudioRequest";
 import DownloadAudio from "@/app/usecase/DownloadAudio";
+import FileAlreadyExistsError from "@/app/domain/model/FileAlreadyExistsError";
 import {Form, FormControl, FormField, FormItem, FormLabel, FormMessage} from "@/components/ui/form";
 import { invoke } from '@tauri-apps/api/core';
 import { downloadVideoSchema, youtubeRegex, type DownloadVideoSchema } from "@/lib/schema";
@@ -40,7 +41,6 @@ export default function Page() {
     const [downloadAvailable, setDownloadAvailable] = useState(false);
     const [videoInfoLoading, setVideoInfoLoading] = useState(false);
     const [downloading, setDownloading] = useState(false);
-    const [musicName, setMusicName] = useState('');
     const [videoUrl, setVideoUrl] = useState('');
     const downloadingRef = useRef(false);
 
@@ -65,7 +65,6 @@ export default function Page() {
             const getVideoInfo = new GetVideoInfo();
             const response = await getVideoInfo.execute(new VideoInfoRequest(data.url));
             const suggestedMusicName = sanitizeMusicName(response.title);
-            setMusicName(suggestedMusicName);
             setValue('musicName', suggestedMusicName);
             setVideoUrl(data.url);
             setDownloadAvailable(true);
@@ -105,10 +104,14 @@ export default function Page() {
             const response = await downloadAudio.execute(downloadAudioRequest);
             console.log('response', response)
             countMetric('download_completed');
-            openToast(downloadDirPath + '/' + musicName, musicName);
+            openToast(response.filePath, musicName);
             resetFormState();
         } catch (error) {
             console.error('Falha ao baixar o áudio:', error);
+            if (error instanceof FileAlreadyExistsError) {
+                toast.error(error.message);
+                return;
+            }
             if (error instanceof Error) captureError(error);
             const logPath = await getLogPath();
             toast.error(error instanceof Error ? error.message : UNKNOWN_DOWNLOAD_ERROR_MESSAGE, {
@@ -125,7 +128,7 @@ export default function Page() {
     }
 
     async function download() {
-        await performDownload({videoUrl, musicName});
+        await performDownload({videoUrl, musicName: form.getValues('musicName')});
     }
 
     const runAutoDownload = useCallback(async (url: string) => {
@@ -138,7 +141,6 @@ export default function Page() {
         setValue('url', url);
         setDownloadAvailable(false);
         setVideoUrl('');
-        setMusicName('');
         setVideoInfoLoading(true);
 
         if (!youtubeRegex.test(url)) {
@@ -152,7 +154,6 @@ export default function Page() {
             const getVideoInfo = new GetVideoInfo();
             const response = await getVideoInfo.execute(new VideoInfoRequest(url));
             const suggestedMusicName = sanitizeMusicName(response.title);
-            setMusicName(suggestedMusicName);
             setValue('musicName', suggestedMusicName);
             setVideoUrl(url);
             setDownloadAvailable(true);
@@ -172,7 +173,6 @@ export default function Page() {
         reset();
         setDownloadAvailable(false);
         setVideoUrl('');
-        setMusicName('');
         countMetric('reset_form');
     }
 
