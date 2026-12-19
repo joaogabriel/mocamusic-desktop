@@ -87,6 +87,16 @@ jobs:
       - name: Build debug app (no bundle)
         run: pnpm tauri build --debug --no-bundle
 
+      # Diagnostic: confirms the binary can start on its own before WebDriver is involved.
+      - name: Smoke test app launch
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "src-tauri/target/debug/Moca Music.exe").Path
+          $proc = Start-Process -FilePath $exe -PassThru -RedirectStandardError smoke-err.txt -RedirectStandardOutput smoke-out.txt
+          Start-Sleep -Seconds 15
+          if ($proc.HasExited) { Write-Host "App exited early with code $($proc.ExitCode)" } else { Write-Host "App is running after 15s"; Stop-Process -Id $proc.Id -Force }
+          Get-Content smoke-err.txt, smoke-out.txt -ErrorAction SilentlyContinue
+
       - name: Run E2E suite
         run: pnpm test
         working-directory: e2e
