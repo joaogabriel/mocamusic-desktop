@@ -52,9 +52,9 @@ Clean-architecture-flavored separation per feature:
 Two Tauri commands matter:
 - `fetch_video_info(video_url)` — uses `rusty_ytdl::Video` to pull title/author without downloading anything.
 - `download_audio_as_mp3(video_id, output_path, file_name)` — resolves the bundled sidecar directory (next to the app executable), invokes the `yt-dlp` sidecar (`app.shell().sidecar("yt-dlp")`) with `--ffmpeg-location` pointed at the bundled `ffmpeg`, extracts MP3 at max audio quality. Every failure path is both logged to a per-OS app-log-dir file (`get_log_file_path`/`append_to_log`) and reported to Sentry (`observability::capture_error`) — when adding new failure paths, do both.
-- `show_in_folder` / `get_log_path` are small OS-integration helpers used by the toasts in `page.tsx` ("open folder" / "open log folder" actions).
+- `show_in_folder` (returns a `Result`; the frontend shows a toast on failure) / `get_log_path` are small OS-integration helpers used by the toasts in `page.tsx` ("open folder" / "open log folder" actions).
 - `observability.rs` wraps `sentry` init; it's a no-op unless `SENTRY_DSN` is set at *compile time* via `option_env!`, so Sentry is effectively disabled unless the env var is exported before `cargo build`/`pnpm build` (frontend Sentry uses the separate runtime-style var `NEXT_PUBLIC_SENTRY_DSN`, set per `.env.example`).
-- Sidecar binaries (`yt-dlp`, `ffmpeg`) live in `src-tauri/binaries/` and are declared in `tauri.conf.json` under `bundle.externalBin`. They are platform-specific (`-x86_64-apple-darwin` checked in; Windows variants are downloaded fresh in CI — see `.github/workflows/main.yml` / `build-test.yml`).
+- Sidecar binaries (`yt-dlp`, `ffmpeg`) live in `src-tauri/binaries/` and are declared in `tauri.conf.json` under `bundle.externalBin`. The files are git-ignored and platform-specific, and `deno` is the third sidecar (`binaries/deno`, JS runtime for yt-dlp). On macOS, fetch them with `scripts/download-macos-sidecars.sh`; Windows variants are downloaded in CI by `scripts/download-windows-sidecars.ps1` — see `.github/workflows/main.yml` / `build-test.yml`.
 - Unit tests for Rust code live inline in `#[cfg(test)] mod tests` blocks inside `main.rs` / `observability.rs`, not in separate files.
 
 ### Frontend tests (`src/test/`)

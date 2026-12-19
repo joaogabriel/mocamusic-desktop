@@ -50,6 +50,24 @@ describe('DownloadAudio', () => {
         );
     });
 
+    it('extracts video ID from shorts and music.youtube.com URLs', async () => {
+        const shorts = new DownloadAudioRequest('https://www.youtube.com/shorts/dQw4w9WgXcQ', '/Downloads', 'a.mp3');
+        const music = new DownloadAudioRequest('https://music.youtube.com/watch?v=dQw4w9WgXcQ', '/Downloads', 'b.mp3');
+
+        await new DownloadAudio().execute(shorts);
+        await new DownloadAudio().execute(music);
+
+        expect(mockInvoke).toHaveBeenNthCalledWith(1, 'download_audio_as_mp3', expect.objectContaining({ videoId: 'dQw4w9WgXcQ' }));
+        expect(mockInvoke).toHaveBeenNthCalledWith(2, 'download_audio_as_mp3', expect.objectContaining({ videoId: 'dQw4w9WgXcQ' }));
+    });
+
+    it('throws without calling the backend when the url has no video id', async () => {
+        const request = new DownloadAudioRequest('https://www.google.com', '/Downloads', 'song.mp3');
+
+        await expect(new DownloadAudio().execute(request)).rejects.toThrow('O link não é de um vídeo do YouTube válido.');
+        expect(mockInvoke).not.toHaveBeenCalled();
+    });
+
     it('returns DownloadAudioResponse with the original videoUrl', async () => {
         const videoUrl = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
         const request = new DownloadAudioRequest(videoUrl, '/Downloads', 'song.mp3');
