@@ -3,7 +3,7 @@
 
 mod observability;
 
-use rusty_ytdl::{Video, VideoError, VideoOptions, VideoQuality, VideoSearchOptions};
+use rusty_ytdl::{Video, VideoError};
 use serde::Serialize;
 use std::fmt;
 use std::fs;
