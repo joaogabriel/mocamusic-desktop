@@ -1,0 +1,110 @@
+name: E2E (Windows)
+
+# Runs the WebDriver suite in e2e/ against the compiled app, using tauri-driver + WebdriverIO.
+# Based on https://v2.tauri.app/develop/tests/webdriver/ci/ (Windows leg only: tauri-driver has no macOS support).
+on:
+  pull_request:
+    branches:
+      - develop
+  workflow_dispatch:
+
+jobs:
+  e2e-windows:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    # Not blocking for now: msedgedriver must match the runner's WebView2 version, which we do not control.
+    # Remove this line once the suite proves stable.
+    continue-on-error: true
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v7
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v6
+
+      - name: Setup Node
+        uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: pnpm
+
+      - name: Install frontend dependencies
+        run: pnpm install
+
+      - name: Install e2e dependencies
+        run: pnpm install --frozen-lockfile
+        working-directory: e2e
+
+      - name: Cache Rust
+        uses: swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Download sidecar binaries
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
+
+          Invoke-WebRequest `
+            -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" `
+            -OutFile "src-tauri/binaries/yt-dlp-x86_64-pc-windows-msvc.exe"
+
+          $ffmpegZip = "ffmpeg-master-latest-win64-gpl.zip"
+          Invoke-WebRequest `
+            -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/$ffmpegZip" `
+            -OutFile $ffmpegZip
+          Expand-Archive -Path $ffmpegZip -DestinationPath "ffmpeg-extract" -Force
+          $ffmpegExe = Get-ChildItem -Path "ffmpeg-extract" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
+          Copy-Item -Path $ffmpegExe.FullName -Destination "src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe"
+          Remove-Item -Path $ffmpegZip -Force
+          Remove-Item -Path "ffmpeg-extract" -Recurse -Force
+
+          $denoZip = "deno-x86_64-pc-windows-msvc.zip"
+          Invoke-WebRequest `
+            -Uri "https://github.com/denoland/deno/releases/latest/download/$denoZip" `
+            -OutFile $denoZip
+          Expand-Archive -Path $denoZip -DestinationPath "deno-extract" -Force
+          $denoExe = Get-ChildItem -Path "deno-extract" -Recurse -Filter "deno.exe" | Select-Object -First 1
+          Copy-Item -Path $denoExe.FullName -Destination "src-tauri/binaries/deno-x86_64-pc-windows-msvc.exe"
+          Remove-Item -Path $denoZip -Force
+          Remove-Item -Path "deno-extract" -Recurse -Force
+
+      - name: Rust tests (integration)
+        run: cargo test --manifest-path src-tauri/Cargo.toml
+
+      - name: Install tauri-driver
+        run: cargo install tauri-driver --locked
+
+      # Installs an msedgedriver matching the runner's Edge/WebView2 and adds its folder to PATH.
+      - name: Install msedgedriver
+        shell: pwsh
+        run: |
+          cargo install --git https://github.com/chippers/msedgedriver-tool
+          & "$HOME/.cargo/bin/msedgedriver-tool.exe"
+          $PWD.Path >> $env:GITHUB_PATH
+
+      - name: Build debug app (no bundle)
+        run: pnpm tauri build --debug --no-bundle
+
+      # Diagnostic: confirms the binary can start on its own before WebDriver is involved.
+      - name: Smoke test app launch
+        shell: pwsh
+        run: |
+          $exe = (Resolve-Path "src-tauri/target/debug/Moca Music.exe").Path
+          $proc = Start-Process -FilePath $exe -PassThru -RedirectStandardError smoke-err.txt -RedirectStandardOutput smoke-out.txt
+          Start-Sleep -Seconds 15
+          if ($proc.HasExited) { Write-Host "App exited early with code $($proc.ExitCode)" } else { Write-Host "App is running after 15s"; Stop-Process -Id $proc.Id -Force }
+          Get-Content smoke-err.txt, smoke-out.txt -ErrorAction SilentlyContinue
+          # The WebView2 browser process outlives the app and would keep the shared user data folder
+          # (and its debugging settings) locked for the WebDriver session.
+          Get-Process -Name "msedgewebview2", "Moca Music" -ErrorAction SilentlyContinue | Stop-Process -Force
+          Start-Sleep -Seconds 3
+          Get-Process -Name "msedgewebview2", "Moca Music" -ErrorAction SilentlyContinue | Format-Table Id, ProcessName
+          msedgedriver --version
+
+      - name: Run E2E suite
+        run: pnpm test
+        working-directory: e2e
+        env:
+          E2E_SKIP_BUILD: "1"

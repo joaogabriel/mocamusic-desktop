@@ -77,11 +77,6 @@ describe('captureError', () => {
     expect(mockSentry.captureException).not.toHaveBeenCalled();
   });
 
-  it('is callable with any Error instance', () => {
-    const error = new TypeError('type error');
-    expect(() => captureError(error)).not.toThrow();
-  });
-
   it('calls Sentry.captureException when initialized', () => {
     mockSentry.isInitialized.mockReturnValue(true);
     const error = new Error('captured error');

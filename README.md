@@ -85,6 +85,8 @@ pnpm test
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
 
+A suíte tem três camadas (unitários, integração e E2E). Veja [docs/testes.md](docs/testes.md) para detalhes e como rodar cada uma.
+
 ---
 
 ## 🔍 Lint

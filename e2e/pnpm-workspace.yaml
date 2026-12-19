@@ -1,0 +1,7 @@
+# Makes e2e/ its own pnpm project so it does not inherit (or weigh on) the app's workspace settings.
+packages: []
+# edgedriver/geckodriver download browser drivers on install; tauri-driver + msedgedriver are used instead.
+allowBuilds:
+  edgedriver: false
+  geckodriver: false
+  esbuild: false

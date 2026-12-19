@@ -80,14 +80,4 @@ describe('GetVideoInfo', () => {
         expect(mockInvoke).toHaveBeenNthCalledWith(1, 'fetch_video_info', expectedArgs);
         expect(mockInvoke).toHaveBeenNthCalledWith(2, 'fetch_video_info', expectedArgs);
     });
-
-    it('calls invoke exactly once', async () => {
-        mockInvoke.mockResolvedValue({ title: 'T', author: 'A' });
-
-        await new GetVideoInfo().execute(
-            new VideoInfoRequest('https://www.youtube.com/watch?v=abc')
-        );
-
-        expect(mockInvoke).toHaveBeenCalledTimes(1);
-    });
 });

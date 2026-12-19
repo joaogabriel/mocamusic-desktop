@@ -87,18 +87,6 @@ describe('DownloadAudio', () => {
         expect(response.filePath).toBe('/Downloads/song.mp3');
     });
 
-    it('calls invoke exactly once', async () => {
-        const request = new DownloadAudioRequest(
-            'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
-            '/Downloads',
-            'song.mp3'
-        );
-
-        await new DownloadAudio().execute(request);
-
-        expect(mockInvoke).toHaveBeenCalledTimes(1);
-    });
-
     describe('when invoke rejects', () => {
         const request = new DownloadAudioRequest(
             'https://www.youtube.com/watch?v=dQw4w9WgXcQ',

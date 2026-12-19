@@ -28,6 +28,9 @@ tokio = { version = "1", features = ["full"] }
 tempfile = "3.6"
 sentry = { version = "0.49", default-features = false, features = ["backtrace", "panic", "contexts", "transport"] }
 
+[dev-dependencies]
+tauri = { version = "2", features = ["test"] }
+
 [features]
 # this feature is used for production builds or when `devPath` points to the filesystem and the built-in dev server is disabled.
 # If you use cargo directly instead of tauri's cli you can use this feature flag to switch between tauri's `dev` and `build` modes.
