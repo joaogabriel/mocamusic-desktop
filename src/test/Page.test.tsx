@@ -462,6 +462,75 @@ describe('Page – deep link orchestration', () => {
         });
     });
 
+    it('rejects a second deep link that arrives while the first one is still being analyzed', async () => {
+        // Arrange
+        MockedGetVideoInfo.prototype.execute = jest.fn().mockImplementation(
+            () => new Promise<VideoInfoResponse>(() => {})
+        );
+        renderPage();
+        await waitFor(() => expect(mockListen).toHaveBeenCalled());
+        act(() => emitDeepLinkEvent(VALID_URL));
+        await waitFor(() => expect(MockedGetVideoInfo.prototype.execute).toHaveBeenCalledTimes(1));
+
+        // Act
+        act(() => emitDeepLinkEvent(OTHER_VALID_URL));
+
+        // Assert
+        await waitFor(() => {
+            expect(toast.error).toHaveBeenCalledWith(
+                'Há um download em andamento. Aguarde a conclusão para iniciar outro.'
+            );
+        });
+        expect(MockedGetVideoInfo.prototype.execute).toHaveBeenCalledTimes(1);
+    });
+
+    it('releases the busy flag after a deep link analysis fails so a new link is accepted', async () => {
+        // Arrange
+        MockedGetVideoInfo.prototype.execute = jest.fn()
+            .mockRejectedValueOnce(new Error('boom'))
+            .mockResolvedValueOnce(new VideoInfoResponse('Second Video', 'Author Two'));
+        MockedDownloadAudio.prototype.execute = jest.fn().mockResolvedValue(
+            new DownloadAudioResponse(OTHER_VALID_URL, '/Users/test/Downloads/Second Video.mp3')
+        );
+        renderPage();
+        await waitFor(() => expect(mockListen).toHaveBeenCalled());
+        act(() => emitDeepLinkEvent(VALID_URL));
+        await waitFor(() => expect(toast.error).toHaveBeenCalledWith('boom'));
+
+        // Act
+        act(() => emitDeepLinkEvent(OTHER_VALID_URL));
+
+        // Assert
+        await waitFor(() => expect(MockedDownloadAudio.prototype.execute).toHaveBeenCalledTimes(1));
+    });
+
+    it('keeps the form untouched when a download finishes after the form moved to another url', async () => {
+        // Arrange
+        let finishDownload: (response: DownloadAudioResponse) => void = () => {};
+        MockedGetVideoInfo.prototype.execute = jest.fn().mockResolvedValue(
+            new VideoInfoResponse('First Video', 'Author One')
+        );
+        MockedDownloadAudio.prototype.execute = jest.fn().mockImplementation(
+            () => new Promise<DownloadAudioResponse>((resolve) => { finishDownload = resolve; })
+        );
+        renderPage();
+        const urlInput = screen.getByPlaceholderText('https://youtube.com/watch?v=...') as HTMLInputElement;
+        fireEvent.change(urlInput, { target: { value: VALID_URL } });
+        fireEvent.click(screen.getByText('Analisar vídeo'));
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Baixar música' })).toBeInTheDocument());
+        fireEvent.click(screen.getByRole('button', { name: 'Baixar música' }));
+        await waitFor(() => expect(screen.getByText('Baixando...')).toBeInTheDocument());
+        fireEvent.change(urlInput, { target: { value: OTHER_VALID_URL } });
+
+        // Act
+        await act(async () => finishDownload(new DownloadAudioResponse(VALID_URL, '/Users/test/Downloads/First Video.mp3')));
+
+        // Assert
+        await waitFor(() => expect(toast.success).toHaveBeenCalled());
+        expect(urlInput.value).toBe(OTHER_VALID_URL);
+        expect(screen.getByRole('button', { name: 'Baixar música' })).toBeInTheDocument();
+    });
+
     it('shows a toast and skips analysis when an invalid deep link arrives', async () => {
         renderPage();
         await waitFor(() => expect(mockListen).toHaveBeenCalled());
