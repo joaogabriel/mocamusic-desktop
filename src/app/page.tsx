@@ -22,6 +22,8 @@ import { isYouTubeUrl } from "@/lib/youtube";
 import { sanitizeMusicName } from "@/lib/sanitize";
 import { useDeepLink } from "@/hooks/useDeepLink";
 import BookmarkletDialog from "@/components/internal/bookmarklet-dialog";
+import SettingsDialog from "@/components/internal/settings-dialog";
+import { getDownloadFolder } from "@/lib/settings";
 
 import { captureError, logInfo, countMetric } from "@/components/internal/observability-provider";
 
@@ -99,7 +101,7 @@ export default function Page() {
         setDownloading(true);
         downloadingRef.current = true;
         try {
-            const downloadDirPath = await getDownloadDir();
+            const downloadDirPath = await getDownloadFolder();
             const downloadAudio = new DownloadAudio();
             const downloadAudioRequest = new DownloadAudioRequest(videoUrl, downloadDirPath, musicName);
             const response = await downloadAudio.execute(downloadAudioRequest);
@@ -170,6 +172,8 @@ export default function Page() {
             downloadingRef.current = false;
             setVideoInfoLoading(false);
         }
+    // performDownload is intentionally omitted: it is recreated on every render and would re-subscribe the deep link listeners.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [reset, setValue]);
 
     useDeepLink({ onDownloadRequested: runAutoDownload });
@@ -193,13 +197,10 @@ export default function Page() {
         }
     }
 
-    async function getDownloadDir() {
-        return (await import('@tauri-apps/api/path')).downloadDir();
-    }
-
     return (
         <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center bg-[#f9f9f9]">
             <Toaster />
+            <SettingsDialog />
 
             <div className="w-full max-w-2xl px-8 py-8">
 

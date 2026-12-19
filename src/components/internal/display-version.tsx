@@ -8,13 +8,12 @@ export default function DisplayVersion() {
     const [version, setVersion] = useState<string | null>(null);
 
     useEffect(() => {
+        async function init() {
+            const appVersion = await getVersion();
+            setVersion(appVersion);
+        }
         init();
     }, []);
-
-    async function init() {
-        const appVersion = await getVersion();
-        setVersion(appVersion);
-    }
 
     return (
         <span>{version}</span>
