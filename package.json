@@ -10,6 +10,11 @@
     "start": "next start",
     "lint": "eslint src",
     "test": "jest",
+    "test:unit": "jest --testPathIgnorePatterns /node_modules/ /integration/",
+    "test:integration": "jest --testPathPatterns src/test/integration",
+    "test:coverage": "jest --coverage",
+    "test:rust": "cargo test --manifest-path src-tauri/Cargo.toml",
+    "test:e2e": "pnpm --dir e2e test",
     "release": "node scripts/bump-version.js"
   },
   "dependencies": {

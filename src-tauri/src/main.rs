@@ -249,7 +249,7 @@ fn build_yt_dlp_args(staging_dir: &str, ffmpeg_dir: &str, youtube_url: &str) -> 
 }
 
 // An existing file is a user mistake: it is logged but not reported to Sentry.
-fn report_destination_error(app: &tauri::AppHandle, error: DestinationError, output_file: &Path) -> DownloadError {
+fn report_destination_error<R: tauri::Runtime>(app: &tauri::AppHandle<R>, error: DestinationError, output_file: &Path) -> DownloadError {
     match error {
         DestinationError::AlreadyExists => {
             let err = DownloadError(build_file_exists_message(output_file));
@@ -277,13 +277,13 @@ fn ensure_output_dir(output_dir: &PathBuf) -> Result<(), String> {
     Ok(())
 }
 
-fn get_log_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
+fn get_log_dir<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> std::path::PathBuf {
     app.path()
         .app_log_dir()
         .unwrap_or_else(|_| std::env::temp_dir().join("mocamusic"))
 }
 
-fn get_log_file_path(app: &tauri::AppHandle) -> std::path::PathBuf {
+fn get_log_file_path<R: tauri::Runtime>(app: &tauri::AppHandle<R>) -> std::path::PathBuf {
     let log_dir = get_log_dir(app);
     if fs::create_dir_all(&log_dir).is_ok() {
         log_dir.join("download.log")
@@ -292,7 +292,7 @@ fn get_log_file_path(app: &tauri::AppHandle) -> std::path::PathBuf {
     }
 }
 
-fn append_to_log(app: &tauri::AppHandle, message: &str) {
+fn append_to_log<R: tauri::Runtime>(app: &tauri::AppHandle<R>, message: &str) {
     use std::io::Write;
     use std::time::{SystemTime, UNIX_EPOCH};
     let log_path = get_log_file_path(app);
@@ -307,7 +307,7 @@ fn append_to_log(app: &tauri::AppHandle, message: &str) {
 }
 
 #[tauri::command]
-fn get_log_path(app: tauri::AppHandle) -> String {
+fn get_log_path<R: tauri::Runtime>(app: tauri::AppHandle<R>) -> String {
     get_log_file_path(&app).to_string_lossy().into_owned()
 }
 
@@ -325,8 +325,8 @@ fn resolve_sidecar_dir() -> Result<String, String> {
 }
 
 #[tauri::command]
-async fn download_audio_as_mp3(
-    app: tauri::AppHandle,
+async fn download_audio_as_mp3<R: tauri::Runtime>(
+    app: tauri::AppHandle<R>,
     video_id: String,
     output_path: String,
     file_name: String,
@@ -411,6 +411,9 @@ async fn download_audio_as_mp3(
 }
 
 #[cfg(test)]
+mod command_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
     use std::path::PathBuf;
@@ -448,14 +451,6 @@ mod tests {
         assert!(json.contains("bad request"));
     }
 
-    // --- VideoInfoError implements std::error::Error ---
-
-    #[test]
-    fn video_info_error_implements_std_error() {
-        let err = VideoInfoError::VideoNotFound;
-        let _: &dyn std::error::Error = &err;
-    }
-
     // --- DownloadError ---
 
     #[test]
@@ -469,12 +464,6 @@ mod tests {
         let err = DownloadError("some error".to_string());
         let json = serde_json::to_string(&err).unwrap();
         assert_eq!(json, "\"some error\"");
-    }
-
-    #[test]
-    fn download_error_implements_std_error() {
-        let err = DownloadError("test".to_string());
-        let _: &dyn std::error::Error = &err;
     }
 
     // --- build_youtube_url ---

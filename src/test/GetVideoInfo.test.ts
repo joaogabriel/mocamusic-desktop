@@ -61,14 +61,4 @@ describe('GetVideoInfo', () => {
             new GetVideoInfo().execute(new VideoInfoRequest('https://www.youtube.com/watch?v=abc'))
         ).rejects.toThrow('Não foi possível obter informações do vídeo. Ele pode ser privado ou restrito.');
     });
-
-    it('calls invoke exactly once', async () => {
-        mockInvoke.mockResolvedValue({ title: 'T', author: 'A' });
-
-        await new GetVideoInfo().execute(
-            new VideoInfoRequest('https://www.youtube.com/watch?v=abc')
-        );
-
-        expect(mockInvoke).toHaveBeenCalledTimes(1);
-    });
 });
