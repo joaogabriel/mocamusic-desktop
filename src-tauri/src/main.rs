@@ -57,6 +57,7 @@ const STAGING_DIR_PREFIX: &str = ".mocamusic-";
 const STAGING_FILE_STEM: &str = "download";
 const FILE_ALREADY_EXISTS_CODE: &str = "FILE_ALREADY_EXISTS:";
 const INVALID_CHAR_REPLACEMENT: char = '#';
+const YOUTUBE_VIDEO_ID_LENGTH: usize = 11;
 const WINDOWS_RESERVED_CHARS: &[char] = &['<', '>', ':', '"', '\\', '|', '?', '*'];
 
 #[derive(Debug)]
@@ -175,6 +176,24 @@ async fn fetch_video_info(video_url: String) -> Result<VideoInfo, VideoInfoError
 
 fn build_youtube_url(video_id: &str) -> String {
     format!("https://www.youtube.com/watch?v={}", video_id)
+}
+
+fn validate_video_id(video_id: &str) -> Result<(), String> {
+    let is_valid = video_id.len() == YOUTUBE_VIDEO_ID_LENGTH
+        && video_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_');
+    if is_valid {
+        Ok(())
+    } else {
+        Err("ID de vídeo inválido.".to_string())
+    }
+}
+
+fn validate_output_path(output_path: &str) -> Result<(), String> {
+    if Path::new(output_path).is_absolute() {
+        Ok(())
+    } else {
+        Err("A pasta de destino deve ser um caminho absoluto.".to_string())
+    }
 }
 
 fn build_output_file(output_path: &str, file_name: &str) -> PathBuf {
@@ -331,6 +350,15 @@ async fn download_audio_as_mp3(
     output_path: String,
     file_name: String,
 ) -> Result<String, DownloadError> {
+    validate_video_id(&video_id)
+        .and_then(|_| validate_output_path(&output_path))
+        .map_err(|e| {
+            let err = DownloadError(e);
+            append_to_log(&app, &format!("invalid download request: {}", err));
+            observability::capture_error(&err);
+            err
+        })?;
+
     let output_dir = PathBuf::from(&output_path);
     ensure_output_dir(&output_dir).map_err(|e| {
         let err = DownloadError(e);
@@ -489,6 +517,46 @@ mod tests {
     fn youtube_url_empty_id() {
         let url = build_youtube_url("");
         assert_eq!(url, "https://www.youtube.com/watch?v=");
+    }
+
+    // --- validate_video_id / validate_output_path ---
+
+    #[test]
+    fn validate_video_id_accepts_youtube_ids() {
+        assert!(validate_video_id("dQw4w9WgXcQ").is_ok());
+        assert!(validate_video_id("a-b_c1234Zz").is_ok());
+    }
+
+    #[test]
+    fn validate_video_id_rejects_wrong_length() {
+        assert!(validate_video_id("").is_err());
+        assert!(validate_video_id("short").is_err());
+        assert!(validate_video_id("dQw4w9WgXcQ1").is_err());
+    }
+
+    #[test]
+    fn validate_video_id_rejects_option_injection_and_separators() {
+        assert!(validate_video_id("--exec=evil").is_err());
+        assert!(validate_video_id("abc&v=1234x").is_err());
+        assert!(validate_video_id("../../etc/x").is_err());
+    }
+
+    #[test]
+    fn validate_video_id_rejects_non_ascii() {
+        assert!(validate_video_id("ááááááááááá").is_err());
+    }
+
+    #[test]
+    fn validate_output_path_accepts_absolute_path() {
+        let absolute = std::env::temp_dir();
+        assert!(validate_output_path(absolute.to_str().unwrap()).is_ok());
+    }
+
+    #[test]
+    fn validate_output_path_rejects_relative_path() {
+        assert!(validate_output_path("music/downloads").is_err());
+        assert!(validate_output_path("../music").is_err());
+        assert!(validate_output_path("").is_err());
     }
 
     // --- build_output_file ---
