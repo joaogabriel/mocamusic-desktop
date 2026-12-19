@@ -17,6 +17,7 @@ const defaultHandlers: IpcHandlers = {
     'plugin:deep-link|get_current': () => null,
     get_log_path: () => '/logs/download.log',
     show_in_folder: () => undefined,
+    set_complete: () => undefined,
 };
 
 export const TEST_DOWNLOAD_DIR = DOWNLOAD_DIR;
