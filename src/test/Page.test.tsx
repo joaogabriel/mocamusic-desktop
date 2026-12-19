@@ -547,6 +547,40 @@ describe('Page – deep link orchestration', () => {
     });
 });
 
+describe('Page – open folder action', () => {
+    const VALID_URL = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
+    const { toast } = jest.requireMock('sonner') as { toast: { success: jest.Mock; error: jest.Mock } };
+
+    beforeEach(() => {
+        jest.clearAllMocks();
+    });
+
+    it('shows an error toast when the folder cannot be opened', async () => {
+        // Arrange
+        MockedGetVideoInfo.prototype.execute = jest.fn().mockResolvedValue(new VideoInfoResponse('Some Title', 'Artist'));
+        MockedDownloadAudio.prototype.execute = jest.fn().mockResolvedValue(
+            new DownloadAudioResponse(VALID_URL, '/Users/test/Downloads/Some Title.mp3')
+        );
+        renderPage();
+        fireEvent.change(screen.getByPlaceholderText('https://youtube.com/watch?v=...'), { target: { value: VALID_URL } });
+        fireEvent.click(screen.getByText('Analisar vídeo'));
+        await waitFor(() => expect(screen.getByRole('button', { name: 'Baixar música' })).toBeInTheDocument());
+        fireEvent.click(screen.getByRole('button', { name: 'Baixar música' }));
+        await waitFor(() => expect(toast.success).toHaveBeenCalled());
+        const { action } = toast.success.mock.calls[0][1] as { action: { onClick: () => Promise<void> } };
+        const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+        mockInvoke.mockRejectedValueOnce('Falha ao abrir a pasta');
+
+        // Act
+        await act(async () => action.onClick());
+
+        // Assert
+        expect(mockInvoke).toHaveBeenCalledWith('show_in_folder', { path: '/Users/test/Downloads/Some Title.mp3' });
+        expect(toast.error).toHaveBeenCalledWith('Não foi possível abrir a pasta.');
+        consoleError.mockRestore();
+    });
+});
+
 describe('Page – existing file', () => {
     const VALID_URL = 'https://www.youtube.com/watch?v=dQw4w9WgXcQ';
     const EXISTS_MESSAGE = 'Já existe um arquivo "Track.mp3" na pasta de destino.';
