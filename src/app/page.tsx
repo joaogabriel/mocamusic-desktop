@@ -21,6 +21,7 @@ import { downloadVideoSchema, type DownloadVideoSchema } from "@/lib/schema";
 import { isYouTubeUrl } from "@/lib/youtube";
 import { sanitizeMusicName } from "@/lib/sanitize";
 import { useDeepLink } from "@/hooks/useDeepLink";
+import { useAppReady } from "@/hooks/useAppReady";
 import BookmarkletDialog from "@/components/internal/bookmarklet-dialog";
 import SettingsDialog from "@/components/internal/settings-dialog";
 import { getDownloadFolder } from "@/lib/settings";
@@ -178,6 +179,7 @@ export default function Page() {
     }, [reset, setValue]);
 
     useDeepLink({ onDownloadRequested: runAutoDownload });
+    useAppReady();
 
     function resetFormState() {
         reset();
