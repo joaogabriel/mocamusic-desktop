@@ -4,14 +4,17 @@ import { invoke } from '@tauri-apps/api/core';
 import DownloadAudioRequest from "@/app/domain/model/DownloadAudioRequest";
 import DownloadAudioResponse from "@/app/domain/model/DownloadAudioResponse";
 import FileAlreadyExistsError from "@/app/domain/model/FileAlreadyExistsError";
+import { extractYouTubeVideoId } from "@/lib/youtube";
 
 const FILE_ALREADY_EXISTS_CODE = 'FILE_ALREADY_EXISTS:';
+const INVALID_VIDEO_URL_MESSAGE = 'O link não é de um vídeo do YouTube válido.';
 
 export default class DownloadAudio {
 
     public async execute(request: DownloadAudioRequest): Promise<DownloadAudioResponse> {
         const { videoUrl, outputPath, fileName } = request;
-        const videoId = this.getYouTubeVideoId(videoUrl);
+        const videoId = extractYouTubeVideoId(videoUrl);
+        if (!videoId) throw new Error(INVALID_VIDEO_URL_MESSAGE);
         try {
             const filePath = await invoke<string>('download_audio_as_mp3', { videoId, outputPath, fileName });
             console.log(filePath);
@@ -24,12 +27,6 @@ export default class DownloadAudio {
             }
             throw new Error(rawMessage);
         }
-    }
-
-    private getYouTubeVideoId(url: string): string | null {
-        const regex = /(?:https?:\/\/)?(?:www\.)?(?:youtube\.com\/(?:[^\/]+\/.+\/|(?:v|e(?:mbed)?)\/|.*[?&]v=)|youtu\.be\/)([^"&?\/ ]{11})/i;
-        const matches = url.match(regex);
-        return (matches && matches[1]) ? matches[1] : null;
     }
 
 }
