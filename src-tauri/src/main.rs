@@ -52,6 +52,8 @@ impl fmt::Display for DownloadError {
 
 impl std::error::Error for DownloadError {}
 
+const MAX_LOG_SIZE_BYTES: u64 = 1024 * 1024;
+const ROTATED_LOG_EXTENSION: &str = "log.old";
 const MP3_EXTENSION: &str = ".mp3";
 const STAGING_DIR_PREFIX: &str = ".mocamusic-";
 const STAGING_FILE_STEM: &str = "download";
@@ -235,6 +237,7 @@ fn publish_download(staging_dir: &Path, output_file: &Path) -> Result<(), Destin
 // `-o` must stay relative: yt-dlp ignores `--paths` when the output template is absolute.
 fn build_yt_dlp_args(staging_dir: &str, ffmpeg_dir: &str, youtube_url: &str) -> Vec<String> {
     [
+        "--ignore-config",
         "-x",
         "--audio-format", "mp3",
         "--audio-quality", "0",
@@ -292,10 +295,21 @@ fn get_log_file_path(app: &tauri::AppHandle) -> std::path::PathBuf {
     }
 }
 
+fn rotate_log_if_needed(log_path: &Path, max_bytes: u64) {
+    let Ok(metadata) = fs::metadata(log_path) else {
+        return;
+    };
+    if metadata.len() <= max_bytes {
+        return;
+    }
+    let _ = fs::rename(log_path, log_path.with_extension(ROTATED_LOG_EXTENSION));
+}
+
 fn append_to_log(app: &tauri::AppHandle, message: &str) {
     use std::io::Write;
     use std::time::{SystemTime, UNIX_EPOCH};
     let log_path = get_log_file_path(app);
+    rotate_log_if_needed(&log_path, MAX_LOG_SIZE_BYTES);
     let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(&log_path) else {
         return;
     };
@@ -611,7 +625,43 @@ mod tests {
         assert!(args.windows(2).any(|w| w == ["--paths", "/music/.mocamusic-1"]));
         assert!(args.windows(2).any(|w| w == ["-o", "download.%(ext)s"]));
         assert!(!args.iter().any(|a| a == "--force-overwrites"));
+        assert_eq!(args.first().unwrap(), "--ignore-config");
         assert_eq!(args.last().unwrap(), "https://youtu.be/x");
+    }
+
+    // --- rotate_log_if_needed ---
+
+    #[test]
+    fn rotate_log_moves_oversized_log_to_old_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log_path = tmp.path().join("download.log");
+        fs::write(&log_path, "0123456789").unwrap();
+
+        rotate_log_if_needed(&log_path, 5);
+
+        assert!(!log_path.exists());
+        assert_eq!(fs::read_to_string(tmp.path().join("download.log.old")).unwrap(), "0123456789");
+    }
+
+    #[test]
+    fn rotate_log_keeps_log_within_limit() {
+        let tmp = tempfile::tempdir().unwrap();
+        let log_path = tmp.path().join("download.log");
+        fs::write(&log_path, "0123456789").unwrap();
+
+        rotate_log_if_needed(&log_path, 10);
+
+        assert!(log_path.exists());
+        assert!(!tmp.path().join("download.log.old").exists());
+    }
+
+    #[test]
+    fn rotate_log_ignores_missing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+
+        rotate_log_if_needed(&tmp.path().join("download.log"), 5);
+
+        assert_eq!(fs::read_dir(tmp.path()).unwrap().count(), 0);
     }
 
     // --- build_file_exists_message ---
@@ -753,37 +803,28 @@ mod tests {
     }
 }
 
-#[derive(Debug)]
-struct TestError(String);
-
-impl fmt::Display for TestError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "{}", self.0)
-    }
-}
-
-impl std::error::Error for TestError {}
-
 #[tauri::command]
-fn trigger_test_error() {
-    let err = TestError("Sentry test error from Rust backend".to_string());
-    observability::capture_error(&err);
-}
-
-#[tauri::command]
-fn show_in_folder(path: String) {
+fn show_in_folder(app: tauri::AppHandle, path: String) -> Result<(), DownloadError> {
     #[cfg(target_os = "windows")]
-    {
-        Command::new("explorer")
-            .args(["/select,", &path]) // The comma after select is not a typo
-            .spawn()
-            .unwrap();
-    }
+    let spawned = Command::new("explorer")
+        .args(["/select,", &path]) // The comma after select is not a typo
+        .spawn();
 
     #[cfg(target_os = "macos")]
-    {
-        Command::new("open").args(["-R", &path]).spawn().unwrap();
-    }
+    let spawned = Command::new("open").args(["-R", &path]).spawn();
+
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let spawned: std::io::Result<std::process::Child> = {
+        let _ = &path;
+        Err(std::io::Error::new(std::io::ErrorKind::Unsupported, "unsupported platform"))
+    };
+
+    spawned.map(|_| ()).map_err(|e| {
+        append_to_log(&app, &format!("show_in_folder failed: {}", e));
+        let err = DownloadError("Não foi possível abrir a pasta.".to_string());
+        observability::capture_error(&err);
+        err
+    })
 }
 
 fn main() {
@@ -829,7 +870,6 @@ fn main() {
             fetch_video_info,
             download_audio_as_mp3,
             show_in_folder,
-            trigger_test_error,
             get_log_path,
             take_pending_deep_link
         ])

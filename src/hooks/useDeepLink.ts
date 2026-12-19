@@ -5,7 +5,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { parseDeepLink } from '@/lib/deep-link';
-import { logInfo } from '@/components/internal/observability-provider';
+import { captureError, logInfo } from '@/components/internal/observability-provider';
 
 const TAKE_PENDING_DEEP_LINK_COMMAND = 'take_pending_deep_link';
 const DEEP_LINK_DOWNLOAD_EVENT = 'deep-link://download';
@@ -19,6 +19,11 @@ interface ProcessedDeepLink {
 
 export interface UseDeepLinkParams {
     onDownloadRequested: (url: string) => void;
+}
+
+function reportDeepLinkError(context: string, error: unknown): void {
+    console.error(`Deep link: ${context}`, error);
+    if (error instanceof Error) captureError(error);
 }
 
 export function useDeepLink({ onDownloadRequested }: UseDeepLinkParams): void {
@@ -36,7 +41,7 @@ export function useDeepLink({ onDownloadRequested }: UseDeepLinkParams): void {
 
         invoke<string | null>(TAKE_PENDING_DEEP_LINK_COMMAND).then((pendingUrl) => {
             if (pendingUrl) processUrl(pendingUrl);
-        });
+        }).catch((error) => reportDeepLinkError('failed to read pending link', error));
 
         const unlistenEventPromise = listen<string>(DEEP_LINK_DOWNLOAD_EVENT, (event) => {
             processUrl(event.payload);
@@ -53,8 +58,12 @@ export function useDeepLink({ onDownloadRequested }: UseDeepLinkParams): void {
         });
 
         return () => {
-            unlistenEventPromise.then((unlisten) => unlisten());
-            unlistenOpenUrlPromise.then((unlisten) => unlisten());
+            unlistenEventPromise
+                .then((unlisten) => unlisten())
+                .catch((error) => reportDeepLinkError('failed to remove event listener', error));
+            unlistenOpenUrlPromise
+                .then((unlisten) => unlisten())
+                .catch((error) => reportDeepLinkError('failed to remove open url listener', error));
         };
     }, [onDownloadRequested]);
 }

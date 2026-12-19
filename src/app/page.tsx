@@ -29,6 +29,7 @@ const UNKNOWN_VIDEO_INFO_ERROR_MESSAGE = 'Erro ao obter informações do vídeo.
 const UNKNOWN_DOWNLOAD_ERROR_MESSAGE = 'Erro ao baixar o vídeo.';
 const MUSIC_NAME_TOO_SHORT_MESSAGE = 'O nome da música deve ter pelo menos 5 caracteres.';
 const DEEP_LINK_DOWNLOAD_IN_PROGRESS_MESSAGE = 'Há um download em andamento. Aguarde a conclusão para iniciar outro.';
+const OPEN_FOLDER_ERROR_MESSAGE = 'Não foi possível abrir a pasta.';
 const DEEP_LINK_INVALID_URL_MESSAGE = 'O link recebido não é um vídeo do YouTube válido.';
 
 interface PerformDownloadParams {
@@ -177,7 +178,13 @@ export default function Page() {
     }
 
     async function openFileInNativeFileExplorer(path: string): Promise<void> {
-        await invoke('show_in_folder', {path});
+        try {
+            await invoke('show_in_folder', {path});
+        } catch (error) {
+            console.error('Falha ao abrir a pasta:', error);
+            if (error instanceof Error) captureError(error);
+            toast.error(OPEN_FOLDER_ERROR_MESSAGE);
+        }
     }
 
     async function getLogPath(): Promise<string> {
