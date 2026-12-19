@@ -1,8 +1,5 @@
 import { z } from "zod";
-
-export const youtubeRegex = new RegExp(
-    '^(https?://)?((www.)?youtube.com/watch\\?v=.+|youtu.be/.+)'
-);
+import { isYouTubeUrl } from "@/lib/youtube";
 
 export const downloadVideoSchema = z.object({
     url: z.string()
@@ -12,7 +9,7 @@ export const downloadVideoSchema = z.object({
         .url({
             message: 'A URL não é válida. Verifique se o senhor copiou corretamente.'
         })
-        .regex(youtubeRegex, 'A URL não é do YouTube. Verifique se o senhor copiou corretamente.'),
+        .refine(isYouTubeUrl, 'A URL não é do YouTube. Verifique se o senhor copiou corretamente.'),
     musicName: z.string()
 });
 

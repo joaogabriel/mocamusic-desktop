@@ -3,7 +3,7 @@
 
 mod observability;
 
-use rusty_ytdl::{Video, VideoOptions, VideoQuality, VideoSearchOptions};
+use rusty_ytdl::{Video, VideoError};
 use serde::Serialize;
 use std::fmt;
 use std::fs;
@@ -24,6 +24,7 @@ struct VideoInfo {
 #[derive(Debug, Serialize)]
 enum VideoInfoError {
     VideoNotFound,
+    VideoPrivate,
     NetworkError,
     UnknownError(String),
 }
@@ -32,6 +33,7 @@ impl fmt::Display for VideoInfoError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             VideoInfoError::VideoNotFound => write!(f, "Video not found"),
+            VideoInfoError::VideoPrivate => write!(f, "Video is private"),
             VideoInfoError::NetworkError => write!(f, "Network error occurred"),
             VideoInfoError::UnknownError(msg) => write!(f, "An unknown error occurred: {}", msg),
         }
@@ -52,6 +54,7 @@ impl fmt::Display for DownloadError {
 
 impl std::error::Error for DownloadError {}
 
+const GENERIC_DOWNLOAD_ERROR_MESSAGE: &str = "Não foi possível baixar o áudio. Consulte o log para mais detalhes.";
 const MP3_EXTENSION: &str = ".mp3";
 const STAGING_DIR_PREFIX: &str = ".mocamusic-";
 const STAGING_FILE_STEM: &str = "download";
@@ -147,19 +150,33 @@ fn take_pending_deep_link(state: tauri::State<DeepLinkState>) -> Option<String> 
     state.0.lock().unwrap().take()
 }
 
-#[tauri::command]
-async fn fetch_video_info(video_url: String) -> Result<VideoInfo, VideoInfoError> {
-    let video = Video::new(video_url).map_err(|_| {
-        let err = VideoInfoError::VideoNotFound;
-        observability::capture_error(&err);
-        err
-    })?;
+fn classify_video_error(error: &VideoError) -> VideoInfoError {
+    match error {
+        VideoError::VideoNotFound | VideoError::VideoSourceNotFound => VideoInfoError::VideoNotFound,
+        VideoError::VideoIsPrivate => VideoInfoError::VideoPrivate,
+        VideoError::Reqwest(_) | VideoError::ReqwestMiddleware(_) => VideoInfoError::NetworkError,
+        other => VideoInfoError::UnknownError(other.to_string()),
+    }
+}
 
-    let video_info = video.get_info().await.map_err(|e| {
-        let err = VideoInfoError::UnknownError(e.to_string());
-        observability::capture_error(&err);
-        err
-    })?;
+// Only unexpected failures go to Sentry; not-found, private and offline are expected conditions.
+fn report_video_info_error(app: &tauri::AppHandle, error: VideoInfoError) -> VideoInfoError {
+    append_to_log(app, &format!("fetch_video_info failed: {}", error));
+    if matches!(error, VideoInfoError::UnknownError(_)) {
+        observability::capture_error(&error);
+    }
+    error
+}
+
+#[tauri::command]
+async fn fetch_video_info(app: tauri::AppHandle, video_url: String) -> Result<VideoInfo, VideoInfoError> {
+    let video = Video::new(video_url)
+        .map_err(|e| report_video_info_error(&app, classify_video_error(&e)))?;
+
+    let video_info = video
+        .get_info()
+        .await
+        .map_err(|e| report_video_info_error(&app, classify_video_error(&e)))?;
 
     let author = video_info
         .video_details
@@ -219,6 +236,18 @@ fn normalize_file_name(file_name: &str, is_windows: bool) -> String {
     name
 }
 
+fn classify_yt_dlp_failure(stderr: &str) -> &'static str {
+    let lowercase_stderr = stderr.to_lowercase();
+    let contains_any = |needles: &[&str]| needles.iter().any(|needle| lowercase_stderr.contains(needle));
+    if contains_any(&["private video", "video unavailable", "this video is not available", "members-only"]) {
+        return "Este vídeo está indisponível ou é privado e não pode ser baixado.";
+    }
+    if contains_any(&["unable to download", "name or service not known", "timed out", "getaddrinfo", "network is unreachable", "failed to resolve"]) {
+        return "Não foi possível baixar o áudio. Verifique sua conexão e tente novamente.";
+    }
+    GENERIC_DOWNLOAD_ERROR_MESSAGE
+}
+
 fn build_file_exists_message(output_file: &Path) -> String {
     let file_name = output_file.file_name().unwrap_or_default().to_string_lossy();
     format!(
@@ -276,12 +305,16 @@ fn report_destination_error(app: &tauri::AppHandle, error: DestinationError, out
             err
         }
         DestinationError::Io(e) => {
-            let err = DownloadError(format!("Falha ao salvar o arquivo na pasta de destino: {}", e));
-            append_to_log(app, &err.to_string());
-            observability::capture_error(&err);
-            err
+            fail_download(app, "Não foi possível salvar o arquivo na pasta de destino.", &e.to_string())
         }
     }
+}
+
+// The user sees only `user_message`; the technical `detail` (paths, stderr) stays in the log and Sentry.
+fn fail_download(app: &tauri::AppHandle, user_message: &str, detail: &str) -> DownloadError {
+    append_to_log(app, &format!("{}: {}", user_message, detail));
+    observability::capture_error(&DownloadError(detail.to_string()));
+    DownloadError(user_message.to_string())
 }
 
 fn resolve_deno_path(sidecar_dir: &str) -> String {
@@ -360,12 +393,8 @@ async fn download_audio_as_mp3(
         })?;
 
     let output_dir = PathBuf::from(&output_path);
-    ensure_output_dir(&output_dir).map_err(|e| {
-        let err = DownloadError(e);
-        append_to_log(&app, &err.to_string());
-        observability::capture_error(&err);
-        err
-    })?;
+    ensure_output_dir(&output_dir)
+        .map_err(|e| fail_download(&app, "Não foi possível criar a pasta de destino.", &e))?;
 
     let file_name = normalize_file_name(&file_name, cfg!(windows));
     let output_file = build_output_file(&output_path, &file_name);
@@ -374,19 +403,14 @@ async fn download_audio_as_mp3(
     let staging_dir = create_staging_dir(&output_file)
         .map_err(|e| report_destination_error(&app, e, &output_file))?;
 
-    let staging_path_str = staging_dir.path().to_str().ok_or_else(|| {
-        let err = DownloadError("Invalid output path encoding".to_string());
-        append_to_log(&app, &err.to_string());
-        observability::capture_error(&err);
-        err
-    })?.to_string();
+    let staging_path_str = staging_dir
+        .path()
+        .to_str()
+        .ok_or_else(|| fail_download(&app, "A pasta de destino contém caracteres não suportados.", "Invalid output path encoding"))?
+        .to_string();
 
-    let ffmpeg_dir = resolve_sidecar_dir().map_err(|e| {
-        let err = DownloadError(format!("Cannot resolve sidecar directory: {}", e));
-        append_to_log(&app, &err.to_string());
-        observability::capture_error(&err);
-        err
-    })?;
+    let ffmpeg_dir = resolve_sidecar_dir()
+        .map_err(|e| fail_download(&app, GENERIC_DOWNLOAD_ERROR_MESSAGE, &format!("Cannot resolve sidecar directory: {}", e)))?;
 
     let deno_path = resolve_deno_path(&ffmpeg_dir);
     let deno_found = PathBuf::from(&deno_path).exists();
@@ -405,21 +429,11 @@ async fn download_audio_as_mp3(
     let output = app
         .shell()
         .sidecar("yt-dlp")
-        .map_err(|e| {
-            let err = DownloadError(format!("Failed to locate yt-dlp sidecar: {}", e));
-            append_to_log(&app, &err.to_string());
-            observability::capture_error(&err);
-            err
-        })?
+        .map_err(|e| fail_download(&app, GENERIC_DOWNLOAD_ERROR_MESSAGE, &format!("Failed to locate yt-dlp sidecar: {}", e)))?
         .args(args)
         .output()
         .await
-        .map_err(|e| {
-            let err = DownloadError(format!("Failed to execute yt-dlp: {}", e));
-            append_to_log(&app, &err.to_string());
-            observability::capture_error(&err);
-            err
-        })?;
+        .map_err(|e| fail_download(&app, GENERIC_DOWNLOAD_ERROR_MESSAGE, &format!("Failed to execute yt-dlp: {}", e)))?;
 
     let stdout = String::from_utf8_lossy(&output.stdout).to_string();
     let stderr = String::from_utf8_lossy(&output.stderr).to_string();
@@ -430,11 +444,8 @@ async fn download_audio_as_mp3(
         append_to_log(&app, &format!("download succeeded. stdout: {}", stdout));
         Ok(output_file.to_string_lossy().into_owned())
     } else {
-        append_to_log(&app, &format!("yt-dlp failed. stderr: {} | stdout: {}", stderr, stdout));
-        let err = DownloadError(format!("yt-dlp failed: {}", stderr));
-        append_to_log(&app, &err.to_string());
-        observability::capture_error(&err);
-        Err(err)
+        let detail = format!("yt-dlp failed. stderr: {} | stdout: {}", stderr, stdout);
+        Err(fail_download(&app, classify_yt_dlp_failure(&stderr), &detail))
     }
 }
 
@@ -517,6 +528,55 @@ mod tests {
     fn youtube_url_empty_id() {
         let url = build_youtube_url("");
         assert_eq!(url, "https://www.youtube.com/watch?v=");
+    }
+
+    // --- classify_yt_dlp_failure ---
+
+    #[test]
+    fn classify_yt_dlp_failure_detects_unavailable_video() {
+        let stderr = "ERROR: [youtube] abc: Private video. Sign in if you've been granted access";
+        assert_eq!(
+            classify_yt_dlp_failure(stderr),
+            "Este vídeo está indisponível ou é privado e não pode ser baixado."
+        );
+    }
+
+    #[test]
+    fn classify_yt_dlp_failure_detects_network_problem() {
+        let stderr = "ERROR: Unable to download webpage: <urlopen error [Errno 8] nodename nor servname provided>";
+        assert!(classify_yt_dlp_failure(stderr).contains("conexão"));
+    }
+
+    #[test]
+    fn classify_yt_dlp_failure_falls_back_to_generic_message_without_leaking_stderr() {
+        let stderr = "ERROR: something odd at /Users/someone/.cache/yt-dlp";
+        let message = classify_yt_dlp_failure(stderr);
+        assert_eq!(message, GENERIC_DOWNLOAD_ERROR_MESSAGE);
+        assert!(!message.contains("/Users"));
+    }
+
+    // --- classify_video_error ---
+
+    #[test]
+    fn classify_video_error_maps_private_video() {
+        assert!(matches!(classify_video_error(&VideoError::VideoIsPrivate), VideoInfoError::VideoPrivate));
+    }
+
+    #[test]
+    fn classify_video_error_maps_not_found() {
+        assert!(matches!(classify_video_error(&VideoError::VideoNotFound), VideoInfoError::VideoNotFound));
+    }
+
+    #[test]
+    fn classify_video_error_maps_unexpected_errors_to_unknown() {
+        let result = classify_video_error(&VideoError::BodyCannotParsed);
+        assert!(matches!(result, VideoInfoError::UnknownError(msg) if msg == "Body cannot parsed"));
+    }
+
+    #[test]
+    fn video_private_display_and_serialization() {
+        assert_eq!(VideoInfoError::VideoPrivate.to_string(), "Video is private");
+        assert_eq!(serde_json::to_string(&VideoInfoError::VideoPrivate).unwrap(), "\"VideoPrivate\"");
     }
 
     // --- validate_video_id / validate_output_path ---
