@@ -37,24 +37,5 @@
 - ignore claude files
 
 ### 📌 Outros
-- Merge pull request #31 from joaogabriel/test/suite-integracao-e2e
-- Merge pull request #30 from joaogabriel/feat/splash-screen
-- Merge pull request #33 from joaogabriel/chore/limpeza-debitos
-- Merge pull request #29 from joaogabriel/fix/erros-e-urls
-- Merge remote-tracking branch 'origin/develop' into adj/29b
-- Merge pull request #28 from joaogabriel/fix/nomes-e-validacao-rust
-- Merge pull request #26 from joaogabriel/feat/tela-configuracoes
-- Merge pull request #27 from joaogabriel/fix/jest-roots-e-concorrencia
-- Merge pull request #32 from joaogabriel/fix/ci-lint-e-sidecars
-- Merge remote-tracking branch 'origin/chore/limpeza-debitos' into adj/31
-- Merge remote-tracking branch 'origin/fix/erros-e-urls' into adj/33
-- Merge remote-tracking branch 'origin/fix/nomes-e-validacao-rust' into adj/29
-- Merge remote-tracking branch 'origin/fix/jest-roots-e-concorrencia' into adj/29
-- Merge pull request #25 from joaogabriel/fix/debitos-altos
-- Merge pull request #24 from joaogabriel/fix/vulnerabilidades
-- Merge pull request #23 from joaogabriel/ci/atualiza-actions
-- Merge pull request #22 from joaogabriel/worktree-chore-update-deps
-- Merge pull request #19 from joaogabriel/dependabot/npm_and_yarn/next-16.2.6
-- Merge pull request #21 from joaogabriel/develop
 - chore(deps): bump next from 16.1.6 to 16.2.6
 
