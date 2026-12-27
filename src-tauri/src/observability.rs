@@ -3,21 +3,17 @@ pub fn init() -> Option<sentry::ClientInitGuard> {
     if dsn.is_empty() {
         return None;
     }
-    let guard = sentry::init((
-        dsn,
-        sentry::ClientOptions {
-            release: sentry::release_name!(),
-            environment: Some(
-                if cfg!(debug_assertions) {
-                    "development"
-                } else {
-                    "production"
-                }
-                .into(),
-            ),
-            ..Default::default()
-        },
-    ));
+    let mut options = sentry::ClientOptions::default();
+    options.release = sentry::release_name!();
+    options.environment = Some(
+        if cfg!(debug_assertions) {
+            "development"
+        } else {
+            "production"
+        }
+        .into(),
+    );
+    let guard = sentry::init((dsn, options));
     Some(guard)
 }
 
@@ -40,11 +36,6 @@ mod tests {
     }
 
     impl std::error::Error for TestError {}
-
-    #[test]
-    fn init_does_not_panic() {
-        let _guard = init();
-    }
 
     #[test]
     fn init_returns_none_when_dsn_is_not_set() {

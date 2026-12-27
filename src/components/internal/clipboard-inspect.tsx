@@ -22,11 +22,6 @@ export default function ClipboardInspect(props: ClipboardInspectProps) {
     const tauriForegroundEvent = 'tauri://focus';
     const [dialogOpened, setDialogOpened] = useState(false);
 
-    useEffect(() => {
-        console.log('ClipboardInspect init');
-        setupAppWindow().then(result => console.log('setupAppWindow', result));
-    }, []);
-
     async function setupAppWindow() {
         // TODO temp remove, will be added in next version
         // https://tauri.app/plugin/clipboard/
@@ -35,6 +30,11 @@ export default function ClipboardInspect(props: ClipboardInspectProps) {
         // });
         // unlisten();
     }
+
+    useEffect(() => {
+        console.log('ClipboardInspect init');
+        setupAppWindow().then(result => console.log('setupAppWindow', result));
+    }, []);
 
     async function onWindowFocused() {
         console.log('foreground!');

@@ -9,10 +9,13 @@ node_modules
 /out/
 
 # IA
-.claude
 templates/*
+tasks/*
 
 prompt*.txt
+
+# TypeScript incremental build cache
+tsconfig.tsbuildinfo
 
 # Tests
 coverage/*
@@ -25,3 +28,6 @@ src-tauri/binaries/*.exe
 src-tauri/binaries/yt-dlp-*
 src-tauri/binaries/ffmpeg-*
 src-tauri/binaries/deno-*
+
+# Claude
+.claude

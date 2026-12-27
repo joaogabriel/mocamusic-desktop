@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="pt-BR">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Moca Music</title>
+<style>
+  :root { color-scheme: light; --red: #ff0000; --ink: #0f0f0f; --muted: #606060; --line: #e5e5e5; }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 100%; height: 100%; background: #f9f9f9; overflow: hidden; cursor: default; user-select: none; -webkit-user-select: none; }
+  body {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    border: 1px solid var(--line);
+  }
+  .logo {
+    width: 72px; height: 72px; border-radius: 4px; background: var(--red);
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 8px 24px rgba(255, 0, 0, 0.22);
+    animation: rise 600ms cubic-bezier(.2,.8,.2,1) both, pulse 2.4s ease-in-out 600ms infinite;
+  }
+  .logo svg { width: 38px; height: 38px; stroke: #fff; fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+  h1 { margin-top: 22px; font-size: 26px; font-weight: 600; color: var(--ink); letter-spacing: -0.01em; animation: rise 600ms 100ms cubic-bezier(.2,.8,.2,1) both; }
+  p { margin-top: 6px; font-size: 13px; color: var(--muted); animation: rise 600ms 180ms cubic-bezier(.2,.8,.2,1) both; }
+  .eq { margin-top: 28px; height: 22px; display: flex; align-items: flex-end; gap: 4px; animation: rise 600ms 260ms cubic-bezier(.2,.8,.2,1) both; }
+  .eq span { width: 4px; height: 100%; border-radius: 2px; background: var(--red); transform-origin: bottom; animation: bounce 1s ease-in-out infinite; }
+  .eq span:nth-child(1) { animation-delay: -0.9s; }
+  .eq span:nth-child(2) { animation-delay: -0.6s; }
+  .eq span:nth-child(3) { animation-delay: -0.3s; }
+  .eq span:nth-child(4) { animation-delay: -0.75s; }
+  .eq span:nth-child(5) { animation-delay: -0.45s; }
+  @keyframes rise { from { opacity: 0; transform: translateY(8px); } to { opacity: 1; transform: none; } }
+  @keyframes pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.04); } }
+  @keyframes bounce { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
+  @media (prefers-reduced-motion: reduce) {
+    .logo, h1, p, .eq { animation: none; }
+    .eq span { animation: none; transform: scaleY(0.6); opacity: 0.8; }
+  }
+</style>
+</head>
+<body>
+  <div class="logo" aria-hidden="true">
+    <svg viewBox="0 0 24 24"><circle cx="8" cy="18" r="4"></circle><path d="M12 18V2l7 4"></path></svg>
+  </div>
+  <h1>Moca Music</h1>
+  <p role="status">Preparando o aplicativo…</p>
+  <div class="eq" aria-hidden="true"><span></span><span></span><span></span><span></span><span></span></div>
+</body>
+</html>

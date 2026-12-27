@@ -1,24 +1,41 @@
-import { downloadVideoSchema, youtubeRegex } from '@/lib/schema';
+import { downloadVideoSchema } from '@/lib/schema';
+import { extractYouTubeVideoId, isYouTubeUrl } from '@/lib/youtube';
 
-describe('youtubeRegex', () => {
-    it('matches youtube.com/watch?v= URL', () => {
-        expect(youtubeRegex.test('https://www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe(true);
+describe('extractYouTubeVideoId', () => {
+    const VIDEO_ID = 'dQw4w9WgXcQ';
+
+    it.each([
+        ['watch url', `https://www.youtube.com/watch?v=${VIDEO_ID}`],
+        ['watch url with extra params', `https://www.youtube.com/watch?list=abc&v=${VIDEO_ID}&t=10`],
+        ['youtu.be short url', `https://youtu.be/${VIDEO_ID}`],
+        ['url without scheme', `www.youtube.com/watch?v=${VIDEO_ID}`],
+        ['music.youtube.com', `https://music.youtube.com/watch?v=${VIDEO_ID}`],
+        ['m.youtube.com', `https://m.youtube.com/watch?v=${VIDEO_ID}`],
+        ['youtube.com without www', `https://youtube.com/watch?v=${VIDEO_ID}`],
+        ['shorts', `https://www.youtube.com/shorts/${VIDEO_ID}`],
+        ['embed', `https://www.youtube.com/embed/${VIDEO_ID}`],
+        ['live', `https://www.youtube.com/live/${VIDEO_ID}`],
+    ])('extracts the id from %s', (_label, url) => {
+        expect(extractYouTubeVideoId(url)).toBe(VIDEO_ID);
     });
 
-    it('matches youtu.be short URL', () => {
-        expect(youtubeRegex.test('https://youtu.be/dQw4w9WgXcQ')).toBe(true);
+    it.each([
+        ['google.com', 'https://www.google.com'],
+        ['random string', 'not a url'],
+        ['lookalike host', `https://youtube.com.evil.com/watch?v=${VIDEO_ID}`],
+        ['host as subdomain of another site', `https://evil.com/youtube.com/watch?v=${VIDEO_ID}`],
+        ['non-http scheme', `ftp://www.youtube.com/watch?v=${VIDEO_ID}`],
+        ['id with wrong length', 'https://www.youtube.com/watch?v=short'],
+        ['id with invalid characters', 'https://www.youtube.com/watch?v=dQw4w9WgX;Q'],
+        ['channel page', 'https://www.youtube.com/@channel'],
+        ['empty string', ''],
+    ])('returns null for %s', (_label, url) => {
+        expect(extractYouTubeVideoId(url)).toBeNull();
     });
 
-    it('matches without https', () => {
-        expect(youtubeRegex.test('www.youtube.com/watch?v=dQw4w9WgXcQ')).toBe(true);
-    });
-
-    it('does not match google.com', () => {
-        expect(youtubeRegex.test('https://www.google.com')).toBe(false);
-    });
-
-    it('does not match random string', () => {
-        expect(youtubeRegex.test('not a url')).toBe(false);
+    it('isYouTubeUrl mirrors extractYouTubeVideoId', () => {
+        expect(isYouTubeUrl(`https://youtu.be/${VIDEO_ID}`)).toBe(true);
+        expect(isYouTubeUrl('https://www.google.com')).toBe(false);
     });
 });
 
@@ -77,5 +94,15 @@ describe('downloadVideoSchema', () => {
             musicName: 'Never Gonna Give You Up',
         });
         expect(result.success).toBe(true);
+    });
+});
+
+describe('downloadVideoSchema – extra hosts', () => {
+    it.each([
+        'https://music.youtube.com/watch?v=dQw4w9WgXcQ',
+        'https://m.youtube.com/watch?v=dQw4w9WgXcQ',
+        'https://www.youtube.com/shorts/dQw4w9WgXcQ',
+    ])('accepts %s', (url) => {
+        expect(downloadVideoSchema.safeParse({ url, musicName: '' }).success).toBe(true);
     });
 });

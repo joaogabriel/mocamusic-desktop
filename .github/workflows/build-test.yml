@@ -1,25 +1,24 @@
 name: Build Test (Windows)
 
 on:
-  push:
+  pull_request:
     branches:
-      - feature/bookmarklet-deeplink
+      - develop
+  workflow_dispatch:
 
 jobs:
   build-windows:
     runs-on: windows-latest
-    env:
-      FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: true
 
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Install pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@v6
 
       - name: Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@v7
         with:
           node-version-file: .nvmrc
           cache: pnpm
@@ -34,42 +33,17 @@ jobs:
 
       - name: Download sidecar binaries
         shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force -Path "src-tauri/binaries" | Out-Null
-
-          Invoke-WebRequest `
-            -Uri "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe" `
-            -OutFile "src-tauri/binaries/yt-dlp-x86_64-pc-windows-msvc.exe"
-
-          $ffmpegZip = "ffmpeg-master-latest-win64-gpl.zip"
-          Invoke-WebRequest `
-            -Uri "https://github.com/BtbN/FFmpeg-Builds/releases/latest/download/$ffmpegZip" `
-            -OutFile $ffmpegZip
-          Expand-Archive -Path $ffmpegZip -DestinationPath "ffmpeg-extract" -Force
-          $ffmpegExe = Get-ChildItem -Path "ffmpeg-extract" -Recurse -Filter "ffmpeg.exe" | Select-Object -First 1
-          Copy-Item -Path $ffmpegExe.FullName -Destination "src-tauri/binaries/ffmpeg-x86_64-pc-windows-msvc.exe"
-          Remove-Item -Path $ffmpegZip -Force
-          Remove-Item -Path "ffmpeg-extract" -Recurse -Force
-
-          $denoZip = "deno-x86_64-pc-windows-msvc.zip"
-          Invoke-WebRequest `
-            -Uri "https://github.com/denoland/deno/releases/latest/download/$denoZip" `
-            -OutFile $denoZip
-          Expand-Archive -Path $denoZip -DestinationPath "deno-extract" -Force
-          $denoExe = Get-ChildItem -Path "deno-extract" -Recurse -Filter "deno.exe" | Select-Object -First 1
-          Copy-Item -Path $denoExe.FullName -Destination "src-tauri/binaries/deno-x86_64-pc-windows-msvc.exe"
-          Remove-Item -Path $denoZip -Force
-          Remove-Item -Path "deno-extract" -Recurse -Force
+        run: ./scripts/download-windows-sidecars.ps1
 
       - name: Build Tauri App
-        uses: tauri-apps/tauri-action@v0
+        uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
           NEXT_PUBLIC_SENTRY_DSN: ${{ secrets.SENTRY_DSN }}
 
       - name: Upload installer artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: moca-music-windows-test
           path: src-tauri/target/release/bundle/nsis/*.exe

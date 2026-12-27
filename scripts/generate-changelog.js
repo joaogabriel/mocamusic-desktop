@@ -54,7 +54,9 @@ function categorizeCommits(commits) {
         if (!categorized[title]) {
           categorized[title] = [];
         }
-        categorized[title].push(commit);
+        if (!categorized[title].includes(commit)) {
+          categorized[title].push(commit);
+        }
         matched = true;
         break;
       }

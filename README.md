@@ -27,9 +27,9 @@
 
 ## ⚙️ Pré-requisitos
 
-- [Node.js](https://nodejs.org/) `v24` (use `nvm use`)
-- [pnpm](https://pnpm.io/)
-- [Rust](https://www.rust-lang.org/) `1.85+`
+- [Node.js](https://nodejs.org/) `v26` (use `nvm use`)
+- [pnpm](https://pnpm.io/) `v12`
+- [Rust](https://www.rust-lang.org/) `1.94+`
 - [yt-dlp](https://github.com/yt-dlp/yt-dlp) instalado e disponível no PATH
 - [ffmpeg](https://ffmpeg.org/) instalado e disponível no PATH
 
@@ -49,6 +49,19 @@ pnpm dev
 ```
 
 ---
+
+## 📦 Sidecars (yt-dlp, ffmpeg, deno)
+
+Os binários ficam em `src-tauri/binaries/` (não versionados) e são necessários para compilar e rodar o app.
+
+```bash
+# macOS (desenvolvimento local): baixa yt-dlp, deno e ffmpeg em versões fixas, com SHA-256 verificado,
+# e testa se cada um executa na máquina. Sobrescreve os arquivos existentes em src-tauri/binaries/.
+./scripts/download-macos-sidecars.sh
+```
+
+No Windows, o CI usa `scripts/download-windows-sidecars.ps1` (versões fixas de yt-dlp e deno, com SHA-256 publicado pelo upstream).
+Para atualizar uma versão, troque a versão e o hash no topo do script correspondente.
 
 ## 🏗️ Build
 
@@ -71,6 +84,8 @@ pnpm test
 # Rodar testes do backend (Rust)
 cargo test --manifest-path src-tauri/Cargo.toml
 ```
+
+A suíte tem três camadas (unitários, integração e E2E). Veja [docs/testes.md](docs/testes.md) para detalhes e como rodar cada uma.
 
 ---
 

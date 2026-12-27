@@ -14,12 +14,17 @@ import GetVideoInfo from "@/app/usecase/GetVideoInfo";
 import VideoInfoRequest from "@/app/domain/model/VideoInfoRequest";
 import DownloadAudioRequest from "@/app/domain/model/DownloadAudioRequest";
 import DownloadAudio from "@/app/usecase/DownloadAudio";
+import FileAlreadyExistsError from "@/app/domain/model/FileAlreadyExistsError";
 import {Form, FormControl, FormField, FormItem, FormLabel, FormMessage} from "@/components/ui/form";
 import { invoke } from '@tauri-apps/api/core';
-import { downloadVideoSchema, youtubeRegex, type DownloadVideoSchema } from "@/lib/schema";
+import { downloadVideoSchema, type DownloadVideoSchema } from "@/lib/schema";
+import { isYouTubeUrl } from "@/lib/youtube";
 import { sanitizeMusicName } from "@/lib/sanitize";
 import { useDeepLink } from "@/hooks/useDeepLink";
+import { useAppReady } from "@/hooks/useAppReady";
 import BookmarkletDialog from "@/components/internal/bookmarklet-dialog";
+import SettingsDialog from "@/components/internal/settings-dialog";
+import { getDownloadFolder } from "@/lib/settings";
 
 import { captureError, logInfo, countMetric } from "@/components/internal/observability-provider";
 
@@ -28,6 +33,7 @@ const UNKNOWN_VIDEO_INFO_ERROR_MESSAGE = 'Erro ao obter informações do vídeo.
 const UNKNOWN_DOWNLOAD_ERROR_MESSAGE = 'Erro ao baixar o vídeo.';
 const MUSIC_NAME_TOO_SHORT_MESSAGE = 'O nome da música deve ter pelo menos 5 caracteres.';
 const DEEP_LINK_DOWNLOAD_IN_PROGRESS_MESSAGE = 'Há um download em andamento. Aguarde a conclusão para iniciar outro.';
+const OPEN_FOLDER_ERROR_MESSAGE = 'Não foi possível abrir a pasta.';
 const DEEP_LINK_INVALID_URL_MESSAGE = 'O link recebido não é um vídeo do YouTube válido.';
 
 interface PerformDownloadParams {
@@ -40,7 +46,6 @@ export default function Page() {
     const [downloadAvailable, setDownloadAvailable] = useState(false);
     const [videoInfoLoading, setVideoInfoLoading] = useState(false);
     const [downloading, setDownloading] = useState(false);
-    const [musicName, setMusicName] = useState('');
     const [videoUrl, setVideoUrl] = useState('');
     const downloadingRef = useRef(false);
 
@@ -65,7 +70,6 @@ export default function Page() {
             const getVideoInfo = new GetVideoInfo();
             const response = await getVideoInfo.execute(new VideoInfoRequest(data.url));
             const suggestedMusicName = sanitizeMusicName(response.title);
-            setMusicName(suggestedMusicName);
             setValue('musicName', suggestedMusicName);
             setVideoUrl(data.url);
             setDownloadAvailable(true);
@@ -99,16 +103,21 @@ export default function Page() {
         setDownloading(true);
         downloadingRef.current = true;
         try {
-            const downloadDirPath = await getDownloadDir();
+            const downloadDirPath = await getDownloadFolder();
             const downloadAudio = new DownloadAudio();
             const downloadAudioRequest = new DownloadAudioRequest(videoUrl, downloadDirPath, musicName);
             const response = await downloadAudio.execute(downloadAudioRequest);
             console.log('response', response)
             countMetric('download_completed');
-            openToast(downloadDirPath + '/' + musicName, musicName);
-            resetFormState();
+            openToast(response.filePath, musicName);
+            const isFormStillOnDownloadedUrl = form.getValues('url') === videoUrl;
+            if (isFormStillOnDownloadedUrl) resetFormState();
         } catch (error) {
             console.error('Falha ao baixar o áudio:', error);
+            if (error instanceof FileAlreadyExistsError) {
+                toast.error(error.message);
+                return;
+            }
             if (error instanceof Error) captureError(error);
             const logPath = await getLogPath();
             toast.error(error instanceof Error ? error.message : UNKNOWN_DOWNLOAD_ERROR_MESSAGE, {
@@ -125,7 +134,7 @@ export default function Page() {
     }
 
     async function download() {
-        await performDownload({videoUrl, musicName});
+        await performDownload({videoUrl, musicName: form.getValues('musicName')});
     }
 
     const runAutoDownload = useCallback(async (url: string) => {
@@ -134,14 +143,15 @@ export default function Page() {
             return;
         }
 
+        downloadingRef.current = true;
         reset();
         setValue('url', url);
         setDownloadAvailable(false);
         setVideoUrl('');
-        setMusicName('');
         setVideoInfoLoading(true);
 
-        if (!youtubeRegex.test(url)) {
+        if (!isYouTubeUrl(url)) {
+            downloadingRef.current = false;
             setVideoInfoLoading(false);
             toast.error(DEEP_LINK_INVALID_URL_MESSAGE);
             return;
@@ -152,7 +162,6 @@ export default function Page() {
             const getVideoInfo = new GetVideoInfo();
             const response = await getVideoInfo.execute(new VideoInfoRequest(url));
             const suggestedMusicName = sanitizeMusicName(response.title);
-            setMusicName(suggestedMusicName);
             setValue('musicName', suggestedMusicName);
             setVideoUrl(url);
             setDownloadAvailable(true);
@@ -162,22 +171,31 @@ export default function Page() {
             if (error instanceof Error) captureError(error);
             toast.error(error instanceof Error ? error.message : UNKNOWN_VIDEO_INFO_ERROR_MESSAGE);
         } finally {
+            downloadingRef.current = false;
             setVideoInfoLoading(false);
         }
+    // performDownload is intentionally omitted: it is recreated on every render and would re-subscribe the deep link listeners.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
     }, [reset, setValue]);
 
     useDeepLink({ onDownloadRequested: runAutoDownload });
+    useAppReady();
 
     function resetFormState() {
         reset();
         setDownloadAvailable(false);
         setVideoUrl('');
-        setMusicName('');
         countMetric('reset_form');
     }
 
     async function openFileInNativeFileExplorer(path: string): Promise<void> {
-        await invoke('show_in_folder', {path});
+        try {
+            await invoke('show_in_folder', {path});
+        } catch (error) {
+            console.error('Falha ao abrir a pasta:', error);
+            if (error instanceof Error) captureError(error);
+            toast.error(OPEN_FOLDER_ERROR_MESSAGE);
+        }
     }
 
     async function getLogPath(): Promise<string> {
@@ -188,13 +206,10 @@ export default function Page() {
         }
     }
 
-    async function getDownloadDir() {
-        return (await import('@tauri-apps/api/path')).downloadDir();
-    }
-
     return (
         <div className="flex min-h-[calc(100vh-3.5rem)] items-center justify-center bg-[#f9f9f9]">
             <Toaster />
+            <SettingsDialog />
 
             <div className="w-full max-w-2xl px-8 py-8">
 

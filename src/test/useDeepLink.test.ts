@@ -4,7 +4,7 @@ import { invoke } from '@tauri-apps/api/core';
 import { listen } from '@tauri-apps/api/event';
 import { onOpenUrl } from '@tauri-apps/plugin-deep-link';
 import { useDeepLink } from '@/hooks/useDeepLink';
-import { logInfo } from '@/components/internal/observability-provider';
+import { captureError, logInfo } from '@/components/internal/observability-provider';
 
 jest.mock('@tauri-apps/api/core', () => ({
     invoke: jest.fn(),
@@ -20,6 +20,7 @@ jest.mock('@tauri-apps/plugin-deep-link', () => ({
 
 jest.mock('@/components/internal/observability-provider', () => ({
     logInfo: jest.fn(),
+    captureError: jest.fn(),
 }));
 
 type EventHandler = (event: { event: string; id: number; payload: string }) => void;
@@ -29,6 +30,7 @@ const mockInvoke = invoke as jest.MockedFunction<typeof invoke>;
 const mockListen = listen as jest.MockedFunction<typeof listen>;
 const mockOnOpenUrl = onOpenUrl as jest.MockedFunction<typeof onOpenUrl>;
 const mockLogInfo = logInfo as jest.MockedFunction<typeof logInfo>;
+const mockCaptureError = captureError as jest.MockedFunction<typeof captureError>;
 
 describe('useDeepLink', () => {
     const unlistenEvent: jest.MockedFunction<UnlistenFn> = jest.fn();
@@ -92,6 +94,58 @@ describe('useDeepLink', () => {
         expect(onDownloadRequested).toHaveBeenCalledTimes(1);
     });
 
+    describe('dedupe window', () => {
+        const REPEATED_URL = 'https://youtu.be/retry';
+        const DEEP_LINK = `mocamusic://download?url=${encodeURIComponent(REPEATED_URL)}`;
+
+        beforeEach(() => {
+            jest.useFakeTimers({ now: new Date('2026-01-01T12:00:00Z') });
+        });
+
+        afterEach(() => {
+            jest.useRealTimers();
+        });
+
+        const renderListening = async () => {
+            const onDownloadRequested = jest.fn();
+            renderHook(() => useDeepLink({ onDownloadRequested }));
+            await waitFor(() => expect(mockOnOpenUrl).toHaveBeenCalled());
+            return onDownloadRequested;
+        };
+
+        it('processes the same link again once the window has passed', async () => {
+            const onDownloadRequested = await renderListening();
+            emitEvent({ event: 'deep-link://download', id: 1, payload: REPEATED_URL });
+
+            jest.advanceTimersByTime(2000);
+            emitEvent({ event: 'deep-link://download', id: 2, payload: REPEATED_URL });
+
+            expect(onDownloadRequested).toHaveBeenCalledTimes(2);
+        });
+
+        it('collapses the second channel delivery arriving inside the window', async () => {
+            const onDownloadRequested = await renderListening();
+            emitEvent({ event: 'deep-link://download', id: 1, payload: REPEATED_URL });
+
+            jest.advanceTimersByTime(1999);
+            emitOpenUrl([DEEP_LINK]);
+
+            expect(onDownloadRequested).toHaveBeenCalledTimes(1);
+        });
+
+        it('collapses both channels again on a later retry of the same link', async () => {
+            const onDownloadRequested = await renderListening();
+            emitEvent({ event: 'deep-link://download', id: 1, payload: REPEATED_URL });
+            emitOpenUrl([DEEP_LINK]);
+
+            jest.advanceTimersByTime(60_000);
+            emitOpenUrl([DEEP_LINK]);
+            emitEvent({ event: 'deep-link://download', id: 2, payload: REPEATED_URL });
+
+            expect(onDownloadRequested).toHaveBeenCalledTimes(2);
+        });
+    });
+
     it('forwards a payload parsed from the plugin onOpenUrl channel', async () => {
         const onDownloadRequested = jest.fn();
 
@@ -135,6 +189,20 @@ describe('useDeepLink', () => {
         emitEvent({ event: 'deep-link://download', id: 1, payload: 'https://youtu.be/logged' });
 
         expect(mockLogInfo).toHaveBeenCalledWith('deep_link_received', { url: 'https://youtu.be/logged' });
+    });
+
+    it('reports the error instead of leaving a rejected promise when reading the pending link fails', async () => {
+        // Arrange
+        const failure = new Error('ipc unavailable');
+        const consoleError = jest.spyOn(console, 'error').mockImplementation(() => {});
+        mockInvoke.mockRejectedValue(failure);
+
+        // Act
+        renderHook(() => useDeepLink({ onDownloadRequested: jest.fn() }));
+
+        // Assert
+        await waitFor(() => expect(mockCaptureError).toHaveBeenCalledWith(failure));
+        consoleError.mockRestore();
     });
 
     it('removes both listeners on unmount', async () => {
