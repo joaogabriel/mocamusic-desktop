@@ -55,8 +55,8 @@ pnpm dev
 Os binários ficam em `src-tauri/binaries/` (não versionados) e são necessários para compilar e rodar o app.
 
 ```bash
-# macOS (desenvolvimento local): baixa yt-dlp e deno com SHA-256 verificado e copia o ffmpeg do PATH
-# (instale com `brew install ffmpeg`). Sobrescreve os arquivos existentes em src-tauri/binaries/.
+# macOS (desenvolvimento local): baixa yt-dlp, deno e ffmpeg em versões fixas, com SHA-256 verificado,
+# e testa se cada um executa na máquina. Sobrescreve os arquivos existentes em src-tauri/binaries/.
 ./scripts/download-macos-sidecars.sh
 ```
 
